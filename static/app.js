@@ -358,6 +358,99 @@
     showStatus("Type a Tamil or English word, pick a chapter, or click Random Kural to begin.");
   }
 
+  /* Safe DOM formatter: turns **bold**, *italic*, headings, and lists into real nodes without innerHTML */
+  function appendInlineFormatted(parent, text) {
+    const tokenRegex = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g;
+    let lastIndex = 0;
+    let match;
+    while ((match = tokenRegex.exec(text)) !== null) {
+      if (match.index > lastIndex) {
+        parent.appendChild(document.createTextNode(text.slice(lastIndex, match.index)));
+      }
+      const token = match[0];
+      if (token.startsWith("**") && token.endsWith("**")) {
+        const strong = document.createElement("strong");
+        strong.textContent = token.slice(2, -2);
+        parent.appendChild(strong);
+      } else if (token.startsWith("*") && token.endsWith("*")) {
+        const em = document.createElement("em");
+        em.textContent = token.slice(1, -1);
+        parent.appendChild(em);
+      } else if (token.startsWith("`") && token.endsWith("`")) {
+        const code = document.createElement("code");
+        code.textContent = token.slice(1, -1);
+        parent.appendChild(code);
+      }
+      lastIndex = tokenRegex.lastIndex;
+    }
+    if (lastIndex < text.length) {
+      parent.appendChild(document.createTextNode(text.slice(lastIndex)));
+    }
+  }
+
+  function renderFormattedReply(container, rawText) {
+    const lines = String(rawText || "").replace(/\r\n/g, "\n").split("\n");
+    let currentList = null;
+    let currentListType = null;
+
+    function flushList() {
+      if (currentList) {
+        container.appendChild(currentList);
+        currentList = null;
+        currentListType = null;
+      }
+    }
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) {
+        flushList();
+        continue;
+      }
+
+      const headingMatch = line.match(/^#{1,4}\s+(.+)$/);
+      if (headingMatch) {
+        flushList();
+        const h4 = document.createElement("h4");
+        appendInlineFormatted(h4, headingMatch[1]);
+        container.appendChild(h4);
+        continue;
+      }
+
+      const ulMatch = line.match(/^[-*•]\s+(.+)$/);
+      if (ulMatch) {
+        if (currentListType !== "ul") {
+          flushList();
+          currentList = document.createElement("ul");
+          currentListType = "ul";
+        }
+        const li = document.createElement("li");
+        appendInlineFormatted(li, ulMatch[1]);
+        currentList.appendChild(li);
+        continue;
+      }
+
+      const olMatch = line.match(/^\d+[.)]\s+(.+)$/);
+      if (olMatch) {
+        if (currentListType !== "ol") {
+          flushList();
+          currentList = document.createElement("ol");
+          currentListType = "ol";
+        }
+        const li = document.createElement("li");
+        appendInlineFormatted(li, olMatch[1]);
+        currentList.appendChild(li);
+        continue;
+      }
+
+      flushList();
+      const p = document.createElement("p");
+      appendInlineFormatted(p, line);
+      container.appendChild(p);
+    }
+    flushList();
+  }
+
   /* ChatGPT-style Chatbot Helpers */
   function appendChatMessage(role, text, kurals, isError) {
     const bubble = document.createElement("div");
@@ -371,28 +464,35 @@
     roleLabel.textContent = role === "user" ? "You" : "Thirukkural AI";
     bubble.appendChild(roleLabel);
 
-    const textWrap = document.createElement("div");
-    textWrap.className = "chat-reply-text";
-    const paragraphs = String(text || "").split(/\n+/);
-    for (const para of paragraphs) {
-      const cleanPara = para.trim();
-      if (!cleanPara) {
-        continue;
-      }
-      const p = document.createElement("p");
-      p.textContent = cleanPara;
-      textWrap.appendChild(p);
-    }
-    bubble.appendChild(textWrap);
+    if (role === "assistant" && Array.isArray(kurals) && kurals.length > 0) {
+      const kuralSectionLabel = document.createElement("span");
+      kuralSectionLabel.className = "chat-section-label";
+      kuralSectionLabel.textContent = "Referenced Kurals · திருக்குறள்";
+      bubble.appendChild(kuralSectionLabel);
 
-    if (Array.isArray(kurals) && kurals.length > 0) {
       const kuralsWrap = document.createElement("div");
       kuralsWrap.className = "chat-kurals-wrap";
       for (const k of kurals) {
         kuralsWrap.appendChild(createKuralCard(k));
       }
       bubble.appendChild(kuralsWrap);
+
+      const guideSectionLabel = document.createElement("span");
+      guideSectionLabel.className = "chat-section-label";
+      guideSectionLabel.textContent = "Meaning & Guidance";
+      bubble.appendChild(guideSectionLabel);
     }
+
+    const textWrap = document.createElement("div");
+    textWrap.className = "chat-reply-text";
+    if (role === "user") {
+      const p = document.createElement("p");
+      p.textContent = String(text || "");
+      textWrap.appendChild(p);
+    } else {
+      renderFormattedReply(textWrap, text);
+    }
+    bubble.appendChild(textWrap);
 
     chatMessages.appendChild(bubble);
     chatMessages.scrollTop = chatMessages.scrollHeight;

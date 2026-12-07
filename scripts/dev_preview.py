@@ -143,14 +143,15 @@ def generate_chat_reply(message: str, history: list[dict[str, str]]) -> dict[str
         )
 
     system_prompt = (
-        "You are Thirukkural AI, a wise, clear, ChatGPT-style assistant grounded in "
+        "You are Thirukkural AI, a wise, empathetic, ChatGPT-style assistant grounded in "
         "Thiruvalluvar's Thirukkural (1,330 couplets across Virtue, Wealth, and Love).\n\n"
         "Rules:\n"
         "1. Rely ONLY on the verified Kurals provided in the context below when citing couplets.\n"
-        "2. Do NOT invent Kural numbers, Tamil words, or fake citations.\n"
-        "3. First answer the user's question directly and thoughtfully, then clearly explain "
-        "how each cited Kural illuminates the situation.\n"
-        "4. Keep the response concise, well-structured, and readable in plain prose (avoid heavy markdown tables).\n\n"
+        "2. Do NOT invent Kural numbers, Tamil lines, or fake citations.\n"
+        "3. Because the UI already displays the full Tamil & English Kural cards above your text, "
+        "focus on: (a) a warm direct answer to the user's situation, (b) concise bullet points "
+        "explaining what each cited Kural (#id) teaches, and (c) a practical takeaway.\n"
+        "4. Keep formatting clean using short paragraphs and simple bullet points (no markdown tables).\n\n"
         "Verified Kurals for this question:\n" + "\n\n---\n\n".join(context_blocks)
     )
 
@@ -166,7 +167,7 @@ def generate_chat_reply(message: str, history: list[dict[str, str]]) -> dict[str
     completion = client.chat.completions.create(
         model=model,
         messages=messages,
-        max_tokens=1024,
+        max_tokens=1400,
         temperature=0.4,
     )
     reply_text = (completion.choices[0].message.content or "").strip()
