@@ -42,6 +42,17 @@ STOPWORDS = {
     "them", "their", "it", "this", "that", "these", "those", "tell", "explain",
     "give", "please", "kural", "thirukkural", "meaning", "describe", "thing",
     "things", "like", "make", "one", "some", "any", "from", "by", "as", "at",
+    "hi", "hello", "hey", "vanakkam", "namaste", "thanks", "thank", "ok",
+    "okay", "bye", "good", "morning", "afternoon", "evening", "night", "bro",
+    "sir", "madam", "dear", "yes", "no", "fine", "great", "nice", "cool",
+}
+
+CASUAL_PHRASES = {
+    "hi", "hii", "hiii", "hello", "hey", "heyy", "yo", "sup", "vanakkam",
+    "வணக்கம்", "namaste", "good morning", "good afternoon", "good evening",
+    "good night", "how are you", "how r u", "whats up", "what's up",
+    "thanks", "thank you", "thx", "ok", "okay", "k", "cool", "nice",
+    "great", "bye", "goodbye", "see you", "who are you", "what can you do",
 }
 
 
@@ -55,9 +66,32 @@ def load_dataset(path: Path) -> dict[str, Any]:
 DATASET = load_dataset(DATA_PATH)
 
 
+def is_casual_message(message: str) -> bool:
+    """Detect greetings, small talk, or meta questions that do not need Kurals."""
+    normalized = re.sub(r"[^\w\s\u0B80-\u0BFF']", " ", message.casefold())
+    normalized = re.sub(r"\s+", " ", normalized).strip()
+    if not normalized:
+        return True
+    if normalized in CASUAL_PHRASES:
+        return True
+    words = normalized.split()
+    if len(words) <= 3 and all(w in STOPWORDS for w in words):
+        return True
+    return False
+
+
+def _word_hit(token: str, text: str) -> bool:
+    """Match whole words for ASCII tokens to avoid 'hi' hitting 'this', or substring for Tamil."""
+    if any("\u0B80" <= ch <= "\u0BFF" for ch in token):
+        return token in text
+    return re.search(rf"\b{re.escape(token)}\b", text) is not None
+
+
 def select_relevant_kurals(message: str, limit: int = 3) -> list[dict[str, Any]]:
-    """Find the most relevant verified Kurals for a user's chat prompt."""
-    # 1. Explicit Kural number mention (e.g., "kural 305", "#1", "number 42")
+    """Find genuinely relevant Kurals; return [] for casual greetings/small talk."""
+    if is_casual_message(message):
+        return []
+
     explicit_ids: list[int] = []
     for match in re.finditer(r"(?:\bkural\s*#?|\bnumber\s+|#)(\d{1,4})\b", message, re.IGNORECASE):
         kid = int(match.group(1))
@@ -79,7 +113,6 @@ def select_relevant_kurals(message: str, limit: int = 3) -> list[dict[str, Any]]
     if len(selected) >= limit:
         return selected[:limit]
 
-    # 2. Tokenized keyword matching across Tamil, English, Chapter, Iyal, and Book
     tokens = [
         tok for tok in re.findall(r"[\w\u0B80-\u0BFF]+", message.casefold())
         if len(tok) > 1 and tok not in STOPWORDS
@@ -95,11 +128,11 @@ def select_relevant_kurals(message: str, limit: int = 3) -> list[dict[str, Any]]
             ta_text = k["tamil_text"]
             score = 0
             for tok in tokens:
-                if tok in ch_text:
+                if _word_hit(tok, ch_text):
                     score += 4
-                if tok in en_text:
+                if _word_hit(tok, en_text):
                     score += 3
-                if tok in ta_text:
+                if _word_hit(tok, ta_text):
                     score += 5
             if score > 0:
                 scored.append((score, k))
@@ -111,18 +144,49 @@ def select_relevant_kurals(message: str, limit: int = 3) -> list[dict[str, Any]]
         if len(selected) >= limit:
             break
 
-    # 3. Fallback to timeless Virtue foundation kurals if no keyword hit
-    if not selected:
-        for fallback_id in (1, 35, 391):
-            k = DATASET["_by_id"].get(fallback_id)
-            if k:
-                selected.append(k)
-
     return selected[:limit]
 
 
+def build_system_prompt(kurals: list[dict[str, Any]]) -> str:
+    """Optimized, concise system prompt tailored to whether Kurals were matched."""
+    if not kurals:
+        return (
+            "You are Thirukkural AI, a warm, concise assistant for the Thirukkural "
+            "(1,330 classical Tamil couplets across Virtue, Wealth, and Love).\n\n"
+            "Instructions:\n"
+            "- The user sent a greeting, acknowledgement, or general chat message, so respond "
+            "naturally and briefly in 1-3 friendly sentences.\n"
+            "- Do NOT quote or invent random Kural numbers or couplets for a simple greeting.\n"
+            "- Invite them to ask about a topic (e.g., anger, leadership, friendship, gratitude) "
+            "or a specific Kural number (1-1330)."
+        )
+
+    context_blocks = [
+        (
+            f"Kural #{k['id']} | Book: {k['book']} ({k['book_ta']}) | "
+            f"Iyal: {k['iyal_name']} | Chapter {k['chapter_number']}: {k['chapter_name']}\n"
+            f"Tamil: {k['tamil_line_1']} / {k['tamil_line_2']}\n"
+            f"English: {k['english_text']}"
+        )
+        for k in kurals
+    ]
+
+    return (
+        "You are Thirukkural AI, a wise, practical assistant grounded in Thiruvalluvar's Thirukkural.\n\n"
+        "Instructions:\n"
+        "1. Rely ONLY on the verified Kurals provided below—never invent Kural IDs or Tamil text.\n"
+        "2. The UI already renders the full Kural cards right above your answer, so do NOT repeat "
+        "raw couplet blocks; instead provide:\n"
+        "   - A direct, empathetic 1-2 sentence answer.\n"
+        "   - Concise bullet points explaining how each cited Kural (#ID) applies.\n"
+        "   - One clear practical takeaway.\n"
+        "3. Keep formatting clean (short paragraphs and simple bullets, no markdown tables).\n\n"
+        "Verified Kurals:\n" + "\n\n---\n\n".join(context_blocks)
+    )
+
+
 def generate_chat_reply(message: str, history: list[dict[str, str]]) -> dict[str, Any]:
-    """Retrieve grounded Kurals and synthesize a ChatGPT-style answer via Groq."""
+    """Retrieve grounded Kurals (when relevant) and synthesize a reply via Groq."""
     api_key = os.environ.get("GROQ_API_KEY")
     if not api_key:
         raise RuntimeError("GROQ_API_KEY is not configured in .env or environment.")
@@ -132,28 +196,7 @@ def generate_chat_reply(message: str, history: list[dict[str, str]]) -> dict[str
         model = model[len("groq/"):]
 
     kurals = select_relevant_kurals(message, limit=3)
-    context_blocks = []
-    for k in kurals:
-        context_blocks.append(
-            f"Kural #{k['id']} | Book: {k['book']} ({k['book_ta']}) | "
-            f"Iyal: {k['iyal_name']} ({k['iyal_name_ta']}) | "
-            f"Chapter {k['chapter_number']}: {k['chapter_name']} ({k['chapter_name_ta']})\n"
-            f"Tamil:\n{k['tamil_line_1']}\n{k['tamil_line_2']}\n"
-            f"English: {k['english_text']}"
-        )
-
-    system_prompt = (
-        "You are Thirukkural AI, a wise, empathetic, ChatGPT-style assistant grounded in "
-        "Thiruvalluvar's Thirukkural (1,330 couplets across Virtue, Wealth, and Love).\n\n"
-        "Rules:\n"
-        "1. Rely ONLY on the verified Kurals provided in the context below when citing couplets.\n"
-        "2. Do NOT invent Kural numbers, Tamil lines, or fake citations.\n"
-        "3. Because the UI already displays the full Tamil & English Kural cards above your text, "
-        "focus on: (a) a warm direct answer to the user's situation, (b) concise bullet points "
-        "explaining what each cited Kural (#id) teaches, and (c) a practical takeaway.\n"
-        "4. Keep formatting clean using short paragraphs and simple bullet points (no markdown tables).\n\n"
-        "Verified Kurals for this question:\n" + "\n\n---\n\n".join(context_blocks)
-    )
+    system_prompt = build_system_prompt(kurals)
 
     messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
     for turn in history[-6:]:
@@ -172,10 +215,13 @@ def generate_chat_reply(message: str, history: list[dict[str, str]]) -> dict[str
     )
     reply_text = (completion.choices[0].message.content or "").strip()
     if not reply_text:
-        reply_text = (
-            f"Based on Kural #{kurals[0]['id']} ({kurals[0]['chapter_name']}): "
-            f"{kurals[0]['english_text']}"
-        )
+        if kurals:
+            reply_text = (
+                f"Based on Kural #{kurals[0]['id']} ({kurals[0]['chapter_name']}): "
+                f"{kurals[0]['english_text']}"
+            )
+        else:
+            reply_text = "Vanakkam! Ask me about any life topic or Kural number (1-1330), and I will share relevant Kurals and their meaning."
 
     return {
         "reply": reply_text,

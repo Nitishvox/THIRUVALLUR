@@ -1,20 +1,47 @@
 :root {
-  --bg: #f3e8cf;
-  --bg-fiber: #eadbb9;
-  --surface: #fdf7e9;
-  --surface-alt: #f3e4c3;
-  --text: #241710;
-  --muted: #5d4938;
-  --accent: #7a1c18;
-  --accent-hover: #5e1310;
-  --accent-soft: #f5dfd8;
-  --gold: #a87523;
-  --gold-light: #f3cf7a;
-  --border: #cbb184;
-  --border-inner: #e9d7b5;
+  --wood-light: #d9a86a;
+  --wood-mid: #b9803f;
+  --wood-dark: #6b3f1f;
+  --rope: #8a4a2a;
+  --rope-dark: #5c2f17;
+  --paper-bg: #f3e6c6;
+  --paper-bg-2: #ead9ae;
+  --panel-bg: #faf0d7;
+  --panel-border: #cbb184;
+  --ink: #3a2210;
+  --ink-soft: #6e502f;
+  --accent: #6b2615;
+  --accent-hover: #4e190d;
+  --card-radius: 14px;
   --focus: #0f52ba;
-  --radius: 10px;
-  --shadow: 0 4px 14px rgba(59, 34, 15, 0.1);
+  --font-tamil: 'Noto Serif Tamil', 'Noto Sans Tamil', serif;
+  --font-en: 'EB Garamond', Georgia, serif;
+  --font-ui: 'Noto Sans Tamil', system-ui, -apple-system, sans-serif;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper-bg: #2a2016;
+    --paper-bg-2: #20180f;
+    --panel-bg: #312519;
+    --panel-border: #5a442d;
+    --ink: #f1e3c6;
+    --ink-soft: #c9b28a;
+    --accent: #c88b48;
+    --accent-hover: #dea35f;
+  }
+}
+
+:root[data-theme="dark"] {
+  --paper-bg: #2a2016;
+  --paper-bg-2: #20180f;
+  --panel-bg: #312519;
+  --panel-border: #5a442d;
+  --ink: #f1e3c6;
+  --ink-soft: #c9b28a;
+  --accent: #c88b48;
+  --accent-hover: #dea35f;
 }
 
 *,
@@ -23,22 +50,17 @@
   box-sizing: border-box;
 }
 
+html,
+body {
+  min-height: 100%;
+}
+
 body {
   margin: 0;
-  background-color: var(--bg);
-  background-image:
-    repeating-linear-gradient(
-      0deg,
-      rgba(168, 117, 35, 0.035) 0px,
-      rgba(168, 117, 35, 0.035) 1px,
-      transparent 1px,
-      transparent 28px
-    ),
-    radial-gradient(circle at top center, #faf2df 0%, var(--bg) 75%);
-  color: var(--text);
-  font-family: "Noto Sans Tamil", "Crimson Pro", "Noto Serif Tamil", "Latha", Georgia, serif;
+  background: linear-gradient(var(--paper-bg), var(--paper-bg-2));
+  color: var(--ink);
+  font-family: var(--font-ui);
   line-height: 1.6;
-  min-height: 100vh;
   display: flex;
   flex-direction: column;
 }
@@ -59,8 +81,8 @@ body {
   position: absolute;
   left: -9999px;
   top: 0;
-  background: var(--accent);
-  color: #ffffff;
+  background: var(--ink);
+  color: var(--paper-bg);
   padding: 0.6rem 1rem;
   z-index: 100;
   text-decoration: none;
@@ -80,119 +102,120 @@ body {
 
 .container {
   width: 100%;
-  max-width: 1000px;
+  max-width: 980px;
   margin: 0 auto;
-  padding: 0 1rem;
+  padding: 0 20px;
 }
 
-/* Traditional Temple-Crimson & Gold Header */
+/* Header */
 .site-header {
-  background: linear-gradient(135deg, #5a1310 0%, #7a1c18 55%, #651612 100%);
-  border-bottom: 4px solid var(--gold);
-  box-shadow: 0 3px 12px rgba(42, 17, 10, 0.22);
-  padding: 1.15rem 0;
-  color: #fdf5e4;
+  border-bottom: 1px solid var(--panel-border);
+  padding: max(16px, env(safe-area-inset-top)) 0 16px;
 }
 
 .header-inner {
   display: flex;
   flex-direction: column;
-  gap: 0.9rem;
+  gap: 12px;
 }
 
 .brand-motto {
-  margin: 0 0 0.15rem;
+  margin: 0;
+  font-family: var(--font-tamil);
   font-size: 0.85rem;
-  letter-spacing: 0.02em;
-  color: var(--gold-light);
+  color: var(--ink-soft);
+  letter-spacing: 0.03em;
 }
 
 .brand-ta {
-  margin: 0;
-  font-family: "Noto Serif Tamil", "Noto Sans Tamil", serif;
-  font-size: 1.7rem;
+  margin: 2px 0 0;
+  font-family: var(--font-tamil);
   font-weight: 700;
-  color: #fff3d1;
-  line-height: 1.35;
-}
-
-.brand-en {
-  margin: 0.1rem 0 0;
-  font-size: 1.12rem;
-  font-weight: 700;
-  color: #ffffff;
+  font-size: 1.75rem;
+  color: var(--ink);
+  line-height: 1.3;
 }
 
 .brand-sub {
-  margin: 0.15rem 0 0;
-  font-size: 0.9rem;
-  color: #ead7b7;
+  margin: 2px 0 0;
+  font-family: var(--font-en);
+  font-style: italic;
+  font-size: 1rem;
+  color: var(--ink-soft);
+}
+
+.header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
 .main-nav {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: 8px;
 }
 
-.nav-btn {
-  appearance: none;
-  border: 1px solid rgba(243, 207, 122, 0.55);
-  background: rgba(255, 248, 232, 0.12);
-  color: #fff6e3;
-  padding: 0.5rem 1rem;
+.nav-btn,
+.theme-toggle {
+  border: 1px solid var(--ink-soft);
+  background: transparent;
+  color: var(--ink-soft);
+  padding: 6px 14px;
   border-radius: 999px;
-  font-family: inherit;
-  font-size: 0.95rem;
-  font-weight: 600;
   cursor: pointer;
+  font-family: var(--font-ui);
+  font-size: 0.88rem;
+  font-weight: 600;
 }
 
-.nav-btn:hover {
-  background: rgba(243, 207, 122, 0.25);
+.nav-btn:hover,
+.theme-toggle:hover {
+  color: var(--ink);
+  border-color: var(--ink);
 }
 
 .nav-btn.is-active {
-  background: var(--gold-light);
-  border-color: var(--gold-light);
-  color: #3a120d;
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--paper-bg);
 }
 
 main {
   flex: 1;
-  padding: 1.35rem 0 2.5rem;
+  padding: 20px 0 max(28px, env(safe-area-inset-bottom));
 }
 
-/* Palm-leaf / Olai-chuvadi framed panel */
-.palm-panel {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-top: 3px solid var(--accent);
-  border-radius: var(--radius);
-  box-shadow: inset 0 0 0 3px var(--surface), inset 0 0 0 4px var(--border-inner), var(--shadow);
+.paper-panel {
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: var(--card-radius);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.08);
 }
 
 .controls-card {
-  padding: 1.1rem;
+  padding: 16px;
 }
 
 .controls-grid {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 0.9rem;
+  gap: 12px;
 }
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
+  gap: 5px;
   min-width: 0;
 }
 
 .field label {
-  font-size: 0.92rem;
-  font-weight: 700;
-  color: var(--accent);
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--ink-soft);
 }
 
 .field-label-spacer {
@@ -201,7 +224,7 @@ main {
 
 .search-input-row {
   display: flex;
-  gap: 0.5rem;
+  gap: 8px;
 }
 
 input[type="search"],
@@ -210,13 +233,13 @@ select {
   width: 100%;
   height: 44px;
   min-height: 44px;
-  padding: 0.5rem 0.75rem;
-  border: 1px solid var(--border);
+  padding: 8px 12px;
+  border: 1px solid var(--panel-border);
   border-radius: 8px;
-  background-color: #fffcf5;
-  color: var(--text);
-  font-family: inherit;
-  font-size: 1rem;
+  background: var(--paper-bg);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 0.98rem;
 }
 
 select {
@@ -227,171 +250,306 @@ select {
 
 .btn {
   min-height: 44px;
-  padding: 0.5rem 1.1rem;
+  padding: 8px 16px;
   border-radius: 8px;
-  font-family: inherit;
-  font-size: 0.95rem;
-  font-weight: 700;
+  font-family: var(--font-ui);
+  font-size: 0.92rem;
+  font-weight: 600;
   cursor: pointer;
   border: 1px solid transparent;
   white-space: nowrap;
 }
 
 .btn-primary {
-  background-color: var(--accent);
-  border-color: #5e1310;
-  color: #fff8ea;
+  background: var(--ink);
+  color: var(--paper-bg);
 }
 
 .btn-primary:hover {
-  background-color: var(--accent-hover);
+  opacity: 0.9;
 }
 
 .btn-primary:disabled {
-  opacity: 0.65;
+  opacity: 0.55;
   cursor: not-allowed;
 }
 
 .btn-secondary {
-  background-color: var(--surface-alt);
-  color: var(--text);
-  border-color: var(--border);
+  background: transparent;
+  color: var(--ink);
+  border-color: var(--ink-soft);
 }
 
 .btn-secondary:hover {
-  background-color: #ead5aa;
+  border-color: var(--ink);
+  background: rgba(128, 90, 45, 0.12);
 }
 
 .results-meta {
-  margin: 1rem 0 0.5rem;
-  font-size: 0.95rem;
-  font-weight: 700;
-  color: var(--muted);
+  margin: 16px 0 8px;
+  font-family: var(--font-en);
+  font-size: 1.05rem;
+  color: var(--ink-soft);
 }
 
 .status-banner {
-  margin-top: 1rem;
-  padding: 1.25rem;
+  margin-top: 14px;
+  padding: 18px;
   text-align: center;
 }
 
 .status-banner.is-error {
   border-color: #b91c1c;
-  background: #fef2f2;
-  color: #7f1d1d;
+  color: #dc2626;
 }
 
 .status-message {
   margin: 0;
-  font-size: 1rem;
 }
 
 .status-banner .btn {
-  margin-top: 0.75rem;
+  margin-top: 10px;
 }
 
+/* Wooden Plank + Twin Rope Kural Card */
 .kural-list {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 1rem;
-  margin-top: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  margin-top: 14px;
 }
 
 .kural-card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-left: 5px solid var(--gold);
-  border-radius: var(--radius);
-  padding: 1.2rem 1.35rem;
-  box-shadow: inset 0 0 0 1px var(--border-inner), var(--shadow);
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
 }
 
-.kural-card-header {
+.top-row {
+  width: 100%;
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 0.5rem;
-  margin-bottom: 0.85rem;
-  padding-bottom: 0.65rem;
-  border-bottom: 1px dashed var(--border);
-}
-
-.kural-badge {
-  display: inline-block;
-  background: var(--accent);
-  color: #fff7e6;
-  font-weight: 700;
-  font-size: 0.86rem;
-  padding: 0.22rem 0.7rem;
-  border-radius: 999px;
-}
-
-.kural-meta {
+  gap: 8px;
   font-size: 0.88rem;
-  color: var(--muted);
+  color: var(--ink-soft);
+  letter-spacing: 0.03em;
+}
+
+.kural-no {
+  font-family: var(--font-tamil);
   font-weight: 600;
 }
 
-.kural-tamil {
-  margin: 0 0 0.9rem;
-  font-family: "Noto Serif Tamil", "Noto Sans Tamil", serif;
-  font-size: 1.25rem;
+.kural-section-heading {
+  width: 100%;
+  margin: 0;
+  font-family: var(--font-tamil);
   font-weight: 700;
-  line-height: 1.9;
-  color: #1f120b;
+  font-size: 1.35rem;
+  color: var(--ink);
+}
+
+.stage {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.stage-nav-btn {
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid var(--ink-soft);
+  background: rgba(255, 255, 255, 0.15);
+  color: var(--ink-soft);
+  font-size: 1.2rem;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.stage-nav-btn:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--ink);
+}
+
+.stage-nav-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.plank-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 140px;
+}
+
+.plank {
+  position: relative;
+  border-radius: var(--card-radius);
+  background:
+    repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.05) 0 2px, transparent 2px 6px),
+    linear-gradient(180deg, var(--wood-light), var(--wood-mid) 55%, var(--wood-dark));
+  box-shadow: 0 10px 0 -2px var(--wood-dark), 0 14px 24px rgba(0, 0, 0, 0.3);
+  padding: 32px 86px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 140px;
+}
+
+.plank::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 6px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.35), transparent);
+  border-radius: var(--card-radius) var(--card-radius) 0 0;
+}
+
+.rope {
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  width: 26px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.rope.left {
+  left: 18px;
+}
+
+.rope.right {
+  right: 18px;
+}
+
+.rope .knot {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, var(--rope), var(--rope-dark));
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.4);
+  flex: 0 0 auto;
+}
+
+.rope .strand {
+  flex: 1 1 auto;
+  width: 7px;
+  margin-top: -3px;
+  background: repeating-linear-gradient(180deg, var(--rope) 0 6px, var(--rope-dark) 6px 12px);
+  border-radius: 4px;
+}
+
+.kural-text {
+  font-family: var(--font-tamil);
+  font-weight: 600;
+  font-size: clamp(1.08rem, 2.3vw, 1.7rem);
+  line-height: 1.65;
+  color: #2b1808;
+  text-align: center;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.28);
+  max-width: 740px;
   word-break: keep-all;
 }
 
-.kural-tamil-line {
-  display: block;
+.meaning {
+  width: 100%;
+  max-width: 880px;
+  text-align: center;
+  font-family: var(--font-en);
+  font-style: italic;
+  font-size: clamp(1.05rem, 1.55vw, 1.32rem);
+  color: var(--ink);
+  margin: 6px 0 0;
+  line-height: 1.5;
 }
 
-.kural-english {
+.translator {
+  width: 100%;
+  max-width: 880px;
+  text-align: center;
+  font-family: var(--font-en);
+  font-style: italic;
+  font-size: 0.94rem;
+  color: var(--ink-soft);
   margin: 0;
-  font-size: 1.04rem;
-  line-height: 1.65;
-  color: #2f2017;
 }
 
-/* Chapter List */
+.controls {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-top: 2px;
+}
+
+.play-btn {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: none;
+  cursor: pointer;
+  background: var(--ink);
+  color: var(--paper-bg);
+  font-size: 0.95rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.play-btn:hover {
+  opacity: 0.88;
+}
+
+/* Chapter Browser */
 .section-header {
-  margin-bottom: 1rem;
+  margin-bottom: 14px;
 }
 
 .section-header h2 {
   margin: 0;
-  font-size: 1.35rem;
-  color: var(--accent);
+  font-family: var(--font-tamil);
+  font-size: 1.4rem;
+  color: var(--ink);
 }
 
 .section-desc {
-  margin: 0.2rem 0 0;
-  color: var(--muted);
+  margin: 4px 0 0;
+  color: var(--ink-soft);
 }
 
 .books-container {
   display: flex;
   flex-direction: column;
-  gap: 1.5rem;
+  gap: 20px;
 }
 
 .book-group {
-  padding: 1.2rem;
+  padding: 18px;
 }
 
 .book-heading {
-  margin: 0 0 0.9rem;
-  padding-bottom: 0.5rem;
-  border-bottom: 1px solid var(--border-inner);
-  font-size: 1.18rem;
-  color: var(--accent);
+  margin: 0 0 14px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--panel-border);
+  font-family: var(--font-tamil);
+  font-size: 1.15rem;
+  color: var(--ink);
 }
 
 .chapter-grid {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 0.65rem;
+  gap: 10px;
 }
 
 .chapter-tile {
@@ -400,44 +558,44 @@ select {
   align-items: flex-start;
   text-align: left;
   width: 100%;
-  padding: 0.75rem 0.9rem;
-  border: 1px solid var(--border);
+  padding: 10px 12px;
+  border: 1px solid var(--panel-border);
   border-radius: 8px;
-  background: #fbf3df;
-  color: var(--text);
-  font-family: inherit;
+  background: var(--paper-bg);
+  color: var(--ink);
+  font-family: var(--font-ui);
   cursor: pointer;
 }
 
 .chapter-tile:hover {
-  border-color: var(--accent);
-  background: var(--accent-soft);
+  border-color: var(--ink);
+  background: var(--paper-bg-2);
 }
 
 .chapter-tile-num {
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   font-weight: 700;
-  color: var(--accent);
+  color: var(--ink-soft);
 }
 
 .chapter-tile-ta {
-  font-family: "Noto Serif Tamil", "Noto Sans Tamil", serif;
+  font-family: var(--font-tamil);
   font-size: 1rem;
-  font-weight: 700;
-  line-height: 1.5;
+  font-weight: 600;
 }
 
 .chapter-tile-en {
-  font-size: 0.88rem;
-  color: var(--muted);
+  font-family: var(--font-en);
+  font-size: 0.95rem;
+  color: var(--ink-soft);
 }
 
 /* ChatGPT-style Thirukkural Chatbot */
 .chat-shell {
-  padding: 1.15rem;
+  padding: 18px;
   display: flex;
   flex-direction: column;
-  gap: 0.9rem;
+  gap: 14px;
 }
 
 .chat-topbar {
@@ -445,111 +603,111 @@ select {
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  gap: 0.75rem;
-  padding-bottom: 0.75rem;
-  border-bottom: 1px solid var(--border-inner);
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--panel-border);
 }
 
 .chat-title {
   margin: 0;
-  font-size: 1.25rem;
-  color: var(--accent);
+  font-family: var(--font-tamil);
+  font-size: 1.3rem;
+  color: var(--ink);
 }
 
 .chat-subtitle {
-  margin: 0.15rem 0 0;
+  margin: 2px 0 0;
   font-size: 0.92rem;
-  color: var(--muted);
+  color: var(--ink-soft);
 }
 
 .chat-prompts {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.45rem;
+  gap: 8px;
 }
 
 .prompt-chip {
   appearance: none;
-  border: 1px solid var(--border);
-  background: #f6ebd1;
-  color: var(--text);
-  padding: 0.4rem 0.8rem;
+  border: 1px solid var(--panel-border);
+  background: var(--paper-bg);
+  color: var(--ink);
+  padding: 6px 12px;
   border-radius: 999px;
-  font-family: inherit;
-  font-size: 0.86rem;
+  font-family: var(--font-ui);
+  font-size: 0.85rem;
   font-weight: 600;
   cursor: pointer;
 }
 
 .prompt-chip:hover {
-  background: var(--accent-soft);
-  border-color: var(--accent);
+  border-color: var(--ink);
+  background: var(--paper-bg-2);
 }
 
 .chat-messages {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  gap: 14px;
   min-height: 360px;
   max-height: 68vh;
   overflow-y: auto;
-  padding: 0.9rem;
-  background: #f8efda;
-  border: 1px solid var(--border-inner);
-  border-radius: 8px;
+  padding: 14px;
+  background: var(--paper-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 10px;
 }
 
 .chat-msg {
   display: flex;
   flex-direction: column;
-  gap: 0.55rem;
-  max-width: 94%;
-  padding: 0.95rem 1.1rem;
-  border-radius: 10px;
+  gap: 8px;
+  max-width: 96%;
+  padding: 14px 16px;
+  border-radius: 12px;
 }
 
 .chat-msg-user {
   align-self: flex-end;
-  background: var(--accent);
-  color: #fff8ea;
-  border-bottom-right-radius: 2px;
+  background: var(--ink);
+  color: var(--paper-bg);
+  border-bottom-right-radius: 3px;
 }
 
 .chat-msg-assistant {
   align-self: flex-start;
-  background: #fffcf3;
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-bottom-left-radius: 2px;
+  background: var(--panel-bg);
+  color: var(--ink);
+  border: 1px solid var(--panel-border);
+  border-bottom-left-radius: 3px;
 }
 
 .chat-msg-error {
   border-color: #b91c1c;
-  background: #fef2f2;
-  color: #7f1d1d;
+  color: #dc2626;
 }
 
 .chat-role-label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  opacity: 0.8;
+}
+
+.chat-section-label {
   font-size: 0.78rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  opacity: 0.85;
-}
-
-.chat-section-label {
-  font-size: 0.8rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--accent);
-  margin-top: 0.2rem;
+  color: var(--ink-soft);
+  margin-top: 2px;
 }
 
 .chat-reply-text {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: 8px;
 }
 
 .chat-reply-text p,
@@ -559,60 +717,62 @@ select {
 }
 
 .chat-reply-text h4 {
-  color: var(--accent);
   font-size: 1rem;
-  margin-top: 0.25rem;
+  color: var(--ink);
 }
 
 .chat-reply-text ul,
 .chat-reply-text ol {
-  margin: 0.15rem 0 0.25rem;
-  padding-left: 1.35rem;
+  margin: 2px 0 4px;
+  padding-left: 20px;
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
+  gap: 5px;
 }
 
 .chat-reply-text li {
-  line-height: 1.6;
+  line-height: 1.55;
 }
 
 .chat-reply-text strong {
-  color: #4f1410;
   font-weight: 700;
 }
 
 .chat-reply-text code {
-  background: var(--surface-alt);
-  padding: 0.1rem 0.35rem;
+  background: rgba(128, 90, 45, 0.16);
+  padding: 1px 5px;
   border-radius: 4px;
   font-size: 0.9em;
 }
 
+/* Compact wooden plank cards inside chat bubbles */
 .chat-kurals-wrap {
   display: flex;
   flex-direction: column;
-  gap: 0.6rem;
-  margin: 0.15rem 0 0.25rem;
+  gap: 16px;
+  margin: 4px 0;
 }
 
-.chat-kurals-wrap .kural-card {
-  padding: 0.85rem 1rem;
-  background: #fdf6e4;
+.chat-kurals-wrap .kural-section-heading {
+  font-size: 1.05rem;
 }
 
-.chat-kurals-wrap .kural-tamil {
-  font-size: 1.08rem;
-  margin-bottom: 0.45rem;
+.chat-kurals-wrap .plank {
+  padding: 20px 58px;
+  min-height: 100px;
 }
 
-.chat-kurals-wrap .kural-english {
-  font-size: 0.94rem;
+.chat-kurals-wrap .kural-text {
+  font-size: clamp(0.95rem, 1.7vw, 1.25rem);
+}
+
+.chat-kurals-wrap .meaning {
+  font-size: 1rem;
 }
 
 .chat-input-bar {
   display: flex;
-  gap: 0.55rem;
+  gap: 8px;
 }
 
 .chat-input-bar input[type="text"] {
@@ -620,15 +780,41 @@ select {
 }
 
 .site-footer {
-  border-top: 2px solid var(--border);
-  background: #efe1c4;
-  padding: 1rem 0;
+  border-top: 1px solid var(--panel-border);
+  padding: 14px 0;
   font-size: 0.85rem;
-  color: var(--muted);
+  color: var(--ink-soft);
 }
 
 .footer-inner p {
   margin: 0;
+}
+
+@media (max-width: 640px) {
+  .plank {
+    padding: 24px 52px;
+  }
+
+  .rope {
+    width: 18px;
+  }
+
+  .rope.left {
+    left: 12px;
+  }
+
+  .rope.right {
+    right: 12px;
+  }
+
+  .rope .knot {
+    width: 18px;
+    height: 18px;
+  }
+
+  .rope .strand {
+    width: 5px;
+  }
 }
 
 @media (min-width: 640px) {
@@ -652,16 +838,12 @@ select {
   }
 
   .chat-msg {
-    max-width: 84%;
+    max-width: 88%;
   }
 }
 
 @media (min-width: 900px) {
   .chapter-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .kural-tamil {
-    font-size: 1.32rem;
   }
 }

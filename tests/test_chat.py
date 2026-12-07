@@ -1,18 +1,17 @@
-"""Unit tests for the Thirukkural chat retrieval and Groq reply formatting."""
+"""Unit tests for the Thirukkural chat retrieval, greeting detection, and Groq formatting."""
 
 import os
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from scripts.dev_preview import generate_chat_reply, select_relevant_kurals
+from scripts.dev_preview import generate_chat_reply, is_casual_message, select_relevant_kurals
 
 
 class _FakeCompletions:
     def create(self, model, messages, max_tokens, temperature):
         assert model == "openai/gpt-oss-20b"
         assert max_tokens >= 512
-        assert "Kural #" in messages[0]["content"]
         return SimpleNamespace(
             choices=[
                 SimpleNamespace(
@@ -30,23 +29,29 @@ class _FakeGroq:
 
 
 class TestChatEndpointLogic(unittest.TestCase):
+    def test_casual_greetings_return_no_kurals(self):
+        for msg in ("hi", "Hi!", "hello", "vanakkam", "thanks bro", "how are you?"):
+            self.assertTrue(is_casual_message(msg), msg)
+            self.assertEqual(select_relevant_kurals(msg, limit=3), [], msg)
+
     def test_explicit_kural_id_retrieval(self):
         hits = select_relevant_kurals("Explain Kural 305 please", limit=3)
         self.assertEqual(hits[0]["id"], 305)
 
-    def test_keyword_retrieval_and_fallback(self):
+    def test_keyword_retrieval_and_non_matching_returns_empty(self):
         hits = select_relevant_kurals("How to build true friendship?", limit=3)
         self.assertEqual(len(hits), 3)
-        fallback = select_relevant_kurals("xyzzy nonmatching", limit=3)
-        self.assertEqual([k["id"] for k in fallback], [1, 35, 391])
+        self.assertEqual(select_relevant_kurals("xyzzy nonmatching", limit=3), [])
 
-    def test_generate_chat_reply_uses_mocked_groq(self):
+    def test_generate_chat_reply_for_greeting_and_question(self):
         with patch.dict(os.environ, {"GROQ_API_KEY": "test-key", "GROQ_CHAT_MODEL": "openai/gpt-oss-20b"}):
             with patch("scripts.dev_preview.Groq", _FakeGroq):
-                res = generate_chat_reply("How should a leader handle anger?", [])
-                self.assertEqual(res["model"], "openai/gpt-oss-20b")
-                self.assertIn("Kural #305", res["reply"])
-                self.assertEqual(len(res["kurals"]), 3)
+                greeting_res = generate_chat_reply("hi", [])
+                self.assertEqual(greeting_res["kurals"], [])
+
+                question_res = generate_chat_reply("How should a leader handle anger?", [])
+                self.assertEqual(question_res["model"], "openai/gpt-oss-20b")
+                self.assertEqual(len(question_res["kurals"]), 3)
 
 
 if __name__ == "__main__":

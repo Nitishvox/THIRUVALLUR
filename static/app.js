@@ -6,6 +6,8 @@
   const navHome = document.getElementById("nav-home");
   const navChapters = document.getElementById("nav-chapters");
   const navChat = document.getElementById("nav-chat");
+  const themeBtn = document.getElementById("themeBtn");
+
   const viewHome = document.getElementById("view-home");
   const viewChapters = document.getElementById("view-chapters");
   const viewChat = document.getElementById("view-chat");
@@ -37,6 +39,14 @@
   let lastAction = null;
   let chaptersCache = null;
   let chatHistory = [];
+
+  /* Dark / Light Theme Toggle */
+  themeBtn.addEventListener("click", function () {
+    const root = document.documentElement;
+    const nextTheme = root.dataset.theme === "dark" ? "light" : "dark";
+    root.dataset.theme = nextTheme;
+    themeBtn.textContent = nextTheme === "dark" ? "☀ Light" : "☾ Dark";
+  });
 
   function setActiveView(view) {
     const showHome = view === "home";
@@ -82,62 +92,139 @@
     }
   }
 
-  function createKuralCard(kural) {
+  function speakTamilKural(kural) {
+    try {
+      if (!("speechSynthesis" in window)) {
+        return;
+      }
+      const u = new SpeechSynthesisUtterance(kural.tamil_line_1 + " " + kural.tamil_line_2);
+      u.lang = "ta-IN";
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.speak(u);
+    } catch (_) {
+      // Ignore browser TTS availability errors
+    }
+  }
+
+  function createRope(sideClass) {
+    const rope = document.createElement("div");
+    rope.className = "rope " + sideClass;
+    const knot = document.createElement("div");
+    knot.className = "knot";
+    const strand = document.createElement("div");
+    strand.className = "strand";
+    rope.appendChild(knot);
+    rope.appendChild(strand);
+    return rope;
+  }
+
+  function createKuralCard(kural, navOptions) {
     const article = document.createElement("article");
     article.className = "kural-card";
 
-    const header = document.createElement("div");
-    header.className = "kural-card-header";
+    const topRow = document.createElement("div");
+    topRow.className = "top-row";
 
-    const badge = document.createElement("span");
-    badge.className = "kural-badge";
-    badge.setAttribute("lang", "en");
-    badge.textContent = "Kural #" + kural.id;
+    const metaLeft = document.createElement("span");
+    metaLeft.className = "kural-no";
+    metaLeft.textContent = kural.book_ta + " · குறள் " + kural.id + " / 1330";
 
-    const meta = document.createElement("span");
-    meta.className = "kural-meta";
-    meta.textContent =
-      kural.book +
-      " (" +
-      kural.book_ta +
-      ") · Ch. " +
-      kural.chapter_number +
-      ": " +
-      kural.chapter_name +
-      " (" +
-      kural.chapter_name_ta +
-      ")";
+    const metaRight = document.createElement("span");
+    metaRight.textContent = kural.book + " · " + kural.iyal_name;
 
-    header.appendChild(badge);
-    header.appendChild(meta);
+    topRow.appendChild(metaLeft);
+    topRow.appendChild(metaRight);
 
-    const tamilPara = document.createElement("p");
-    tamilPara.className = "kural-tamil";
-    tamilPara.setAttribute("lang", "ta");
+    const sectionTitle = document.createElement("h3");
+    sectionTitle.className = "kural-section-heading";
+    sectionTitle.textContent = kural.chapter_number + ". " + kural.chapter_name_ta;
 
-    const line1 = document.createElement("span");
-    line1.className = "kural-tamil-line";
-    line1.textContent = kural.tamil_line_1;
+    const stage = document.createElement("div");
+    stage.className = "stage";
 
-    const line2 = document.createElement("span");
-    line2.className = "kural-tamil-line";
-    line2.textContent = kural.tamil_line_2;
+    if (navOptions && navOptions.showStepNav) {
+      const prevBtn = document.createElement("button");
+      prevBtn.type = "button";
+      prevBtn.className = "stage-nav-btn";
+      prevBtn.setAttribute("aria-label", "Previous Kural");
+      prevBtn.textContent = "←";
+      prevBtn.disabled = kural.id <= 1;
+      prevBtn.addEventListener("click", function () {
+        if (kural.id > 1) {
+          loadKuralById(kural.id - 1);
+        }
+      });
+      stage.appendChild(prevBtn);
+    }
 
-    tamilPara.appendChild(line1);
-    tamilPara.appendChild(line2);
+    const plankWrap = document.createElement("div");
+    plankWrap.className = "plank-wrap";
 
-    const englishPara = document.createElement("p");
-    englishPara.className = "kural-english";
-    englishPara.setAttribute("lang", "en");
-    englishPara.textContent = kural.english_text;
+    const plank = document.createElement("div");
+    plank.className = "plank";
+    plank.appendChild(createRope("left"));
 
-    article.appendChild(header);
-    article.appendChild(tamilPara);
-    article.appendChild(englishPara);
+    const kuralText = document.createElement("div");
+    kuralText.className = "kural-text";
+    kuralText.setAttribute("lang", "ta");
+    kuralText.appendChild(document.createTextNode(kural.tamil_line_1));
+    kuralText.appendChild(document.createElement("br"));
+    kuralText.appendChild(document.createTextNode(kural.tamil_line_2));
+    plank.appendChild(kuralText);
+
+    plank.appendChild(createRope("right"));
+    plankWrap.appendChild(plank);
+    stage.appendChild(plankWrap);
+
+    if (navOptions && navOptions.showStepNav) {
+      const nextBtn = document.createElement("button");
+      nextBtn.type = "button";
+      nextBtn.className = "stage-nav-btn";
+      nextBtn.setAttribute("aria-label", "Next Kural");
+      nextBtn.textContent = "→";
+      nextBtn.disabled = kural.id >= 1330;
+      nextBtn.addEventListener("click", function () {
+        if (kural.id < 1330) {
+          loadKuralById(kural.id + 1);
+        }
+      });
+      stage.appendChild(nextBtn);
+    }
+
+    const meaning = document.createElement("p");
+    meaning.className = "meaning";
+    meaning.setAttribute("lang", "en");
+    meaning.textContent = kural.english_text;
+
+    const translator = document.createElement("p");
+    translator.className = "translator";
+    translator.setAttribute("lang", "en");
+    translator.textContent =
+      "— Ch. " + kural.chapter_number + ": " + kural.chapter_name + " (" + kural.book + ")";
+
+    const controls = document.createElement("div");
+    controls.className = "controls";
+    const playBtn = document.createElement("button");
+    playBtn.type = "button";
+    playBtn.className = "play-btn";
+    playBtn.title = "Read aloud (Tamil browser TTS)";
+    playBtn.setAttribute("aria-label", "Read Kural " + kural.id + " aloud");
+    playBtn.textContent = "▶";
+    playBtn.addEventListener("click", function () {
+      speakTamilKural(kural);
+    });
+    controls.appendChild(playBtn);
+
+    article.appendChild(topRow);
+    article.appendChild(sectionTitle);
+    article.appendChild(stage);
+    article.appendChild(meaning);
+    article.appendChild(translator);
+    article.appendChild(controls);
     return article;
   }
 
-  function renderKurals(kurals, summaryText) {
+  function renderKurals(kurals, summaryText, cardOptions) {
     clearResults();
     resultsMeta.textContent = summaryText || "";
 
@@ -149,7 +236,7 @@
     hideStatus();
     const fragment = document.createDocumentFragment();
     for (const k of kurals) {
-      fragment.appendChild(createKuralCard(k));
+      fragment.appendChild(createKuralCard(k, cardOptions));
     }
     resultsList.appendChild(fragment);
   }
@@ -218,7 +305,7 @@
 
     for (const book of books) {
       const section = document.createElement("section");
-      section.className = "book-group palm-panel";
+      section.className = "book-group paper-panel";
 
       const heading = document.createElement("h3");
       heading.className = "book-heading";
@@ -335,6 +422,28 @@
     }
   }
 
+  async function loadKuralById(kuralId) {
+    lastAction = function () {
+      return loadKuralById(kuralId);
+    };
+
+    clearResults();
+    resultsMeta.textContent = "";
+    showStatus("Loading Kural #" + kuralId + "…", { loading: true });
+
+    try {
+      const kural = await fetchJson("/api/kurals/" + encodeURIComponent(String(kuralId)));
+      renderKurals([kural], "Palm-leaf reader · Use ← and → to step through all 1,330 kurals", {
+        showStepNav: true,
+      });
+    } catch (err) {
+      showStatus("Unable to load kural: " + err.message, {
+        isError: true,
+        allowRetry: true,
+      });
+    }
+  }
+
   async function loadRandomKural() {
     lastAction = loadRandomKural;
     clearResults();
@@ -343,7 +452,9 @@
 
     try {
       const kural = await fetchJson("/api/kurals/random");
-      renderKurals([kural], "Random kural");
+      renderKurals([kural], "Random kural · Use ← and → to step through kurals", {
+        showStepNav: true,
+      });
     } catch (err) {
       showStatus("Unable to fetch a random kural: " + err.message, {
         isError: true,
@@ -506,7 +617,7 @@
     chatHistory = [];
     appendChatMessage(
       "assistant",
-      "Vanakkam! Ask me any question about life, leadership, friendship, virtue, or a specific Kural number. I will answer with relevant verified Kurals in Tamil & English and explain how they apply.",
+      "Vanakkam! Say hi or ask any question about life, leadership, friendship, virtue, or a specific Kural number (1–1330). When a topic matches Thirukkural teachings, I will present the palm-leaf Kural cards and explain how they apply.",
       []
     );
   }
@@ -524,7 +635,7 @@
 
     const pendingBubble = appendChatMessage(
       "assistant",
-      "Searching verified Kurals and composing response…",
+      "Thinking…",
       []
     );
 
@@ -640,6 +751,6 @@
   });
 
   loadChapters();
-  loadRandomKural();
+  loadKuralById(1);
   initChatWelcome();
 })();

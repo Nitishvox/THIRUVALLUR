@@ -188,7 +188,57 @@ impl AppState {
         })
     }
 
+    pub fn is_casual_message(message: &str) -> bool {
+        let normalized: String = message
+            .to_lowercase()
+            .chars()
+            .map(|c| {
+                if c.is_alphanumeric() || ('\u{0B80}'..='\u{0BFF}').contains(&c) || c == '\'' {
+                    c
+                } else {
+                    ' '
+                }
+            })
+            .collect();
+        let cleaned = normalized.split_whitespace().collect::<Vec<_>>().join(" ");
+        if cleaned.is_empty() {
+            return true;
+        }
+        const CASUAL_PHRASES: &[&str] = &[
+            "hi", "hii", "hiii", "hello", "hey", "heyy", "yo", "sup", "vanakkam",
+            "வணக்கம்", "namaste", "good morning", "good afternoon", "good evening",
+            "good night", "how are you", "how r u", "whats up", "what's up",
+            "thanks", "thank you", "thx", "ok", "okay", "k", "cool", "nice",
+            "great", "bye", "goodbye", "see you", "who are you", "what can you do",
+        ];
+        if CASUAL_PHRASES.contains(&cleaned.as_str()) {
+            return true;
+        }
+        let filler: HashSet<&str> = [
+            "hi", "hello", "hey", "vanakkam", "namaste", "thanks", "thank", "you",
+            "ok", "okay", "bye", "good", "morning", "afternoon", "evening", "night",
+            "bro", "sir", "madam", "dear", "yes", "no", "fine", "great", "nice",
+            "cool", "how", "are", "whats", "up", "i", "am", "im",
+        ]
+        .into_iter()
+        .collect();
+        let words: Vec<&str> = cleaned.split_whitespace().collect();
+        words.len() <= 3 && words.iter().all(|w| filler.contains(w))
+    }
+
+    fn word_hit(token: &str, text: &str) -> bool {
+        if token.chars().any(|c| ('\u{0B80}'..='\u{0BFF}').contains(&c)) {
+            return text.contains(token);
+        }
+        text.split(|c: char| !c.is_alphanumeric())
+            .any(|w| w == token)
+    }
+
     pub fn select_relevant_kurals(&self, message: &str, limit: usize) -> Vec<Kural> {
+        if Self::is_casual_message(message) {
+            return Vec::new();
+        }
+
         let mut selected = Vec::new();
         let mut seen = HashSet::new();
 
@@ -217,6 +267,9 @@ impl AppState {
             "their", "it", "this", "that", "these", "those", "tell", "explain", "give",
             "please", "kural", "thirukkural", "meaning", "describe", "thing", "things",
             "like", "make", "one", "some", "any", "from", "by", "as", "at",
+            "hi", "hello", "hey", "vanakkam", "namaste", "thanks", "thank", "ok",
+            "okay", "bye", "good", "morning", "afternoon", "evening", "night", "bro",
+            "sir", "madam", "dear", "yes", "no", "fine", "great", "nice", "cool",
         ]
         .into_iter()
         .collect();
@@ -237,13 +290,13 @@ impl AppState {
                 let en_text = k.english_text.to_lowercase();
                 let mut score = 0usize;
                 for tok in &tokens {
-                    if ch_text.contains(tok) {
+                    if Self::word_hit(tok, &ch_text) {
                         score += 4;
                     }
-                    if en_text.contains(tok) {
+                    if Self::word_hit(tok, &en_text) {
                         score += 3;
                     }
-                    if k.tamil_text.contains(tok) {
+                    if Self::word_hit(tok, &k.tamil_text) {
                         score += 5;
                     }
                 }
@@ -258,14 +311,6 @@ impl AppState {
                     if selected.len() >= limit {
                         return selected;
                     }
-                }
-            }
-        }
-
-        if selected.is_empty() {
-            for fallback_id in [1u16, 35, 391] {
-                if let Some(&idx) = self.kurals_by_id.get(&fallback_id) {
-                    selected.push(self.kurals[idx].clone());
                 }
             }
         }
@@ -574,31 +619,43 @@ async fn chat_with_kural(
     })?;
 
     let kurals = state.select_relevant_kurals(&message, 3);
-    let context_blocks: Vec<String> = kurals
-        .iter()
-        .map(|k| {
-            format!(
-                "Kural #{} | Book: {} ({}) | Iyal: {} ({}) | Chapter {}: {} ({})\nTamil:\n{}\n{}\nEnglish: {}",
-                k.id, k.book, k.book_ta, k.iyal_name, k.iyal_name_ta,
-                k.chapter_number, k.chapter_name, k.chapter_name_ta,
-                k.tamil_line_1, k.tamil_line_2, k.english_text
-            )
-        })
-        .collect();
+    let system_prompt = if kurals.is_empty() {
+        "You are Thirukkural AI, a warm, concise assistant for the Thirukkural \
+        (1,330 classical Tamil couplets across Virtue, Wealth, and Love).\n\n\
+        Instructions:\n\
+        - The user sent a greeting, acknowledgement, or general chat message, so respond \
+        naturally and briefly in 1-3 friendly sentences.\n\
+        - Do NOT quote or invent random Kural numbers or couplets for a simple greeting.\n\
+        - Invite them to ask about a topic (e.g., anger, leadership, friendship, gratitude) \
+        or a specific Kural number (1-1330)."
+            .to_string()
+    } else {
+        let context_blocks: Vec<String> = kurals
+            .iter()
+            .map(|k| {
+                format!(
+                    "Kural #{} | Book: {} ({}) | Iyal: {} | Chapter {}: {}\nTamil: {} / {}\nEnglish: {}",
+                    k.id, k.book, k.book_ta, k.iyal_name,
+                    k.chapter_number, k.chapter_name,
+                    k.tamil_line_1, k.tamil_line_2, k.english_text
+                )
+            })
+            .collect();
 
-    let system_prompt = format!(
-        "You are Thirukkural AI, a wise, empathetic, ChatGPT-style assistant grounded in \
-        Thiruvalluvar's Thirukkural (1,330 couplets across Virtue, Wealth, and Love).\n\n\
-        Rules:\n\
-        1. Rely ONLY on the verified Kurals provided in the context below when citing couplets.\n\
-        2. Do NOT invent Kural numbers, Tamil lines, or fake citations.\n\
-        3. Because the UI already displays the full Tamil & English Kural cards above your text, \
-        focus on: (a) a warm direct answer to the user's situation, (b) concise bullet points \
-        explaining what each cited Kural (#id) teaches, and (c) a practical takeaway.\n\
-        4. Keep formatting clean using short paragraphs and simple bullet points (no markdown tables).\n\n\
-        Verified Kurals for this question:\n{}",
-        context_blocks.join("\n\n---\n\n")
-    );
+        format!(
+            "You are Thirukkural AI, a wise, practical assistant grounded in Thiruvalluvar's Thirukkural.\n\n\
+            Instructions:\n\
+            1. Rely ONLY on the verified Kurals provided below—never invent Kural IDs or Tamil text.\n\
+            2. The UI already renders the full Kural cards right above your answer, so do NOT repeat \
+            raw couplet blocks; instead provide:\n\
+               - A direct, empathetic 1-2 sentence answer.\n\
+               - Concise bullet points explaining how each cited Kural (#ID) applies.\n\
+               - One clear practical takeaway.\n\
+            3. Keep formatting clean (short paragraphs and simple bullets, no markdown tables).\n\n\
+            Verified Kurals:\n{}",
+            context_blocks.join("\n\n---\n\n")
+        )
+    };
 
     let mut messages = vec![GroqMessage {
         role: "system".to_string(),
@@ -655,10 +712,14 @@ async fn chat_with_kural(
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| {
-            format!(
-                "Based on Kural #{} ({}): {}",
-                kurals[0].id, kurals[0].chapter_name, kurals[0].english_text
-            )
+            if let Some(first) = kurals.first() {
+                format!(
+                    "Based on Kural #{} ({}): {}",
+                    first.id, first.chapter_name, first.english_text
+                )
+            } else {
+                "Vanakkam! Ask me about any life topic or Kural number (1-1330), and I will share relevant Kurals and their meaning.".to_string()
+            }
         });
 
     Ok(Json(ChatResponse {
