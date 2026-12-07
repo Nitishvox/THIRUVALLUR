@@ -1,0 +1,27 @@
+# Build outputs
+/target/
+**/*.rs.bk
+Cargo.lock
+
+# Python environments & caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Generated audio captures/outputs
+crewai_app/*.wav
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,11 @@
+target/
+.git/
+.venv/
+venv/
+__pycache__/
+Thirukural_data/
+crewai_app/
+scripts/
+tests/
+data/kurals.csv
+data/values_summary.json

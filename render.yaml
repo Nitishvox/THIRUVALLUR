@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: thirukkural-explorer
+    runtime: docker
+    region: singapore
+    plan: free
+    autoDeploy: true
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATA_PATH
+        value: /app/data/kurals.json
+      - key: STATIC_DIR
+        value: /app/static

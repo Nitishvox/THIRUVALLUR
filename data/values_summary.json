@@ -1,0 +1,168 @@
+{
+  "metadata": {
+    "dataset_version": "2026.10.28.1",
+    "source_repository": "https://github.com/Devashan/thirukkural",
+    "tamil_source": "R. Srinivasan (1997), Tamil Wikisource",
+    "structure_source": "V. R. Ramachandra Dikshitar (1949), Project Madurai",
+    "english_status": "ai_assisted_draft (pending qualified human Tamil review)",
+    "total_kurals": 1330,
+    "total_chapters": 133,
+    "total_books": 3,
+    "total_iyals": 10,
+    "review_status_counts": {
+      "no_issue_found": 1056,
+      "flagged": 274
+    }
+  },
+  "books": [
+    {
+      "book_no": 1,
+      "name_en": "Virtue",
+      "name_ta": "அறத்துப்பால்",
+      "chapter_start": 1,
+      "chapter_end": 38,
+      "chapters_count": 38,
+      "kurals_count": 380
+    },
+    {
+      "book_no": 2,
+      "name_en": "Wealth",
+      "name_ta": "பொருட்பால்",
+      "chapter_start": 39,
+      "chapter_end": 108,
+      "chapters_count": 70,
+      "kurals_count": 700
+    },
+    {
+      "book_no": 3,
+      "name_en": "Love",
+      "name_ta": "காமத்துப்பால்",
+      "chapter_start": 109,
+      "chapter_end": 133,
+      "chapters_count": 25,
+      "kurals_count": 250
+    }
+  ],
+  "iyals": [
+    {
+      "iyal_id": 1,
+      "book_no": 1,
+      "book_name": "Virtue",
+      "order_in_book": 1,
+      "name_ta": "பாயிரவியல்",
+      "name_en": "Preface",
+      "chapter_start": 1,
+      "chapter_end": 4,
+      "chapters_count": 4,
+      "kurals_count": 40
+    },
+    {
+      "iyal_id": 2,
+      "book_no": 1,
+      "book_name": "Virtue",
+      "order_in_book": 2,
+      "name_ta": "இல்லறவியல்",
+      "name_en": "Domestic Virtue",
+      "chapter_start": 5,
+      "chapter_end": 24,
+      "chapters_count": 20,
+      "kurals_count": 200
+    },
+    {
+      "iyal_id": 3,
+      "book_no": 1,
+      "book_name": "Virtue",
+      "order_in_book": 3,
+      "name_ta": "துறவறவியல்",
+      "name_en": "Renunciation",
+      "chapter_start": 25,
+      "chapter_end": 37,
+      "chapters_count": 13,
+      "kurals_count": 130
+    },
+    {
+      "iyal_id": 4,
+      "book_no": 1,
+      "book_name": "Virtue",
+      "order_in_book": 4,
+      "name_ta": "ஊழியல்",
+      "name_en": "Fate",
+      "chapter_start": 38,
+      "chapter_end": 38,
+      "chapters_count": 1,
+      "kurals_count": 10
+    },
+    {
+      "iyal_id": 5,
+      "book_no": 2,
+      "book_name": "Wealth",
+      "order_in_book": 1,
+      "name_ta": "அரசியல்",
+      "name_en": "The State",
+      "chapter_start": 39,
+      "chapter_end": 63,
+      "chapters_count": 25,
+      "kurals_count": 250
+    },
+    {
+      "iyal_id": 6,
+      "book_no": 2,
+      "book_name": "Wealth",
+      "order_in_book": 2,
+      "name_ta": "அமைச்சியல்",
+      "name_en": "Ministers of State",
+      "chapter_start": 64,
+      "chapter_end": 73,
+      "chapters_count": 10,
+      "kurals_count": 100
+    },
+    {
+      "iyal_id": 7,
+      "book_no": 2,
+      "book_name": "Wealth",
+      "order_in_book": 3,
+      "name_ta": "அங்கவியல்",
+      "name_en": "Limbs of the State",
+      "chapter_start": 74,
+      "chapter_end": 95,
+      "chapters_count": 22,
+      "kurals_count": 220
+    },
+    {
+      "iyal_id": 8,
+      "book_no": 2,
+      "book_name": "Wealth",
+      "order_in_book": 4,
+      "name_ta": "ஒழிபியல்",
+      "name_en": "The Residue",
+      "chapter_start": 96,
+      "chapter_end": 108,
+      "chapters_count": 13,
+      "kurals_count": 130
+    },
+    {
+      "iyal_id": 9,
+      "book_no": 3,
+      "book_name": "Love",
+      "order_in_book": 1,
+      "name_ta": "களவியல்",
+      "name_en": "The Secret Union",
+      "chapter_start": 109,
+      "chapter_end": 115,
+      "chapters_count": 7,
+      "kurals_count": 70
+    },
+    {
+      "iyal_id": 10,
+      "book_no": 3,
+      "book_name": "Love",
+      "order_in_book": 2,
+      "name_ta": "கற்பியல்",
+      "name_en": "Wedded Love",
+      "chapter_start": 116,
+      "chapter_end": 133,
+      "chapters_count": 18,
+      "kurals_count": 180
+    }
+  ]
+}

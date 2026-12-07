@@ -1,0 +1,18 @@
+[package]
+name = "thirukkural-web"
+version = "0.1.0"
+edition = "2021"
+description = "Thirukkural REST API, grounded Groq chatbot, and static frontend served with Axum"
+
+[dependencies]
+axum = "0.7"
+rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.0", features = ["full"] }
+tower-http = { version = "0.6", features = ["fs"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }
