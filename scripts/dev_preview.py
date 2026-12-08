@@ -352,6 +352,139 @@ def generate_chat_reply(message: str, history: list[dict[str, str]]) -> dict[str
     }
 
 
+def _strip_markdown_for_speech(text: str) -> str:
+    cleaned = re.sub(r"```[\s\S]*?```", " ", text)
+    cleaned = re.sub(r"[#*_`>|]", "", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def generate_voice_agent_reply(
+    message: str,
+    history: list[dict[str, str]],
+    language: str = "ta",
+    mode: str = "wellbeing",
+) -> dict[str, Any]:
+    """Live conversational Voice Agent using Groq (`openai/gpt-oss-20b`), Ollama, or free local corpus."""
+    cleaned = message.strip()
+    casual = is_casual_message(cleaned)
+
+    if casual:
+        kurals: list[dict[str, Any]] = []
+        theme_key = "greeting"
+        local_spoken = (
+            "வணக்கம்! நான் திருக்குறள் நலவாழ்வு குரல் துணை. உங்கள் மனநிலை அல்லது வாழ்க்கை கேள்வியைச் சொல்லுங்கள்."
+            if language == "ta"
+            else "Vanakkam! I am your Thirukkural Well-being Voice Agent. Share how you are feeling or ask about any Kural."
+        )
+        local_reply = local_spoken
+    else:
+        wb = build_local_wellbeing_response(KB, cleaned)
+        kurals = wb["kurals"][:2]
+        theme_key = wb["theme"]
+        if language == "en":
+            k0 = kurals[0]
+            local_spoken = (
+                f"For {wb['title_en']}, Kural {k0['id']} teaches: {k0['english_text']} "
+                f"{wb['practice_en']}"
+            )
+        else:
+            local_spoken = wb["tamil_speech"]
+        local_reply = wb["reply"]
+
+    api_key = os.environ.get("GROQ_API_KEY")
+    ollama_model = os.environ.get("OLLAMA_MODEL", "").strip()
+
+    if (api_key and Groq is not None) or ollama_model:
+        lang_instruction = (
+            "Respond in natural, warm, spoken Tamil (தமிழ்) only, quoting one verified Tamil couplet smoothly."
+            if language == "ta"
+            else (
+                "Respond in warm, natural spoken English (with brief Tamil Kural citation)."
+                if language == "en"
+                else "Respond warmly in Tamil followed by a brief English summary."
+            )
+        )
+        context_blocks = "\n".join(
+            f"Kural #{k['id']} ({k['chapter_name_ta']} / {k['chapter_name']}): "
+            f"{k['tamil_line_1']} {k['tamil_line_2']} — {k['english_text']}"
+            for k in kurals
+        )
+        system_prompt = (
+            "You are Thiruvalluvar Voice Agent, a compassionate, live conversational well-being guide "
+            "grounded strictly in the Thirukkural.\n"
+            f"- {lang_instruction}\n"
+            "- Keep your answer concise and conversational (2 to 4 short sentences) so it sounds natural when spoken aloud.\n"
+            "- Do NOT use markdown bullets, asterisks, headings, or tables.\n"
+            "- Never invent Kural numbers or lines outside the Verified Kurals below.\n"
+            + (f"\nVerified Kurals:\n{context_blocks}" if context_blocks else "\nNo Kural needed for a greeting.")
+        )
+        msgs: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
+        for turn in history[-6:]:
+            role = turn.get("role", "")
+            content = str(turn.get("content", "")).strip()
+            if role in ("user", "assistant") and content:
+                msgs.append({"role": role, "content": content[:400]})
+        msgs.append({"role": "user", "content": cleaned})
+
+        if api_key and Groq is not None:
+            model = os.environ.get("GROQ_CHAT_MODEL") or os.environ.get("MODEL", DEFAULT_CHAT_MODEL)
+            if model.startswith("groq/"):
+                model = model[len("groq/"):]
+            try:
+                client = Groq(api_key=api_key)
+                completion = client.chat.completions.create(
+                    model=model,
+                    messages=msgs,
+                    max_tokens=600,
+                    temperature=0.45,
+                )
+                llm_text = (completion.choices[0].message.content or "").strip()
+                if llm_text:
+                    spoken = _strip_markdown_for_speech(llm_text)
+                    return {
+                        "reply": llm_text,
+                        "spoken_reply": spoken,
+                        "spoken_lang": "en-IN" if language == "en" else "ta-IN",
+                        "kurals": kurals,
+                        "theme": theme_key,
+                        "model": model,
+                    }
+            except Exception:
+                pass
+        elif ollama_model:
+            try:
+                import requests
+
+                ollama_url = os.environ.get("OLLAMA_URL", "http://localhost:11434/api/chat")
+                r = requests.post(
+                    ollama_url,
+                    json={"model": ollama_model, "messages": msgs, "stream": False},
+                    timeout=30,
+                )
+                if r.status_code == 200:
+                    llm_text = str(r.json().get("message", {}).get("content", "")).strip()
+                    if llm_text:
+                        return {
+                            "reply": llm_text,
+                            "spoken_reply": _strip_markdown_for_speech(llm_text),
+                            "spoken_lang": "en-IN" if language == "en" else "ta-IN",
+                            "kurals": kurals,
+                            "theme": theme_key,
+                            "model": f"ollama/{ollama_model}",
+                        }
+            except Exception:
+                pass
+
+    return {
+        "reply": local_reply,
+        "spoken_reply": _strip_markdown_for_speech(local_spoken),
+        "spoken_lang": "en-IN" if language == "en" else "ta-IN",
+        "kurals": kurals,
+        "theme": theme_key,
+        "model": "local-open-corpus",
+    }
+
+
 class ThirukkuralPreviewHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
         print(f"{self.address_string()} - {format % args}")
@@ -464,6 +597,32 @@ class ThirukkuralPreviewHandler(BaseHTTPRequestHandler):
                 return
             result = build_local_wellbeing_response(KB, query, theme_key=theme)
             result["mode"] = "local-open-corpus"
+            self._send_json(HTTPStatus.OK, result)
+            return
+
+        if parsed.path == "/api/voice/agent":
+            raw_body = self._read_body(max_bytes=32768)
+            if raw_body is None:
+                return
+            try:
+                payload = json.loads(raw_body.decode("utf-8"))
+            except Exception:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON body."})
+                return
+            message = str(payload.get("message", "")).strip()
+            if not message:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Please speak or type a message."})
+                return
+            if len(message) > MAX_CHAT_MESSAGE_CHARS:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"error": f"Message exceeds maximum length of {MAX_CHAT_MESSAGE_CHARS} characters."},
+                )
+                return
+            history = payload.get("history") if isinstance(payload.get("history"), list) else []
+            language = str(payload.get("language", "ta")).strip() or "ta"
+            mode = str(payload.get("mode", "wellbeing")).strip() or "wellbeing"
+            result = generate_voice_agent_reply(message, history, language=language, mode=mode)
             self._send_json(HTTPStatus.OK, result)
             return
 

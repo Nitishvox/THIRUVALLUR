@@ -5,6 +5,7 @@
   const FAV_STORAGE_KEY = "thirukkural_favorites_v1";
   const JOURNAL_STORAGE_KEY = "thirukkural_wellbeing_journal_v1";
 
+  const navOverview = document.getElementById("nav-overview");
   const navHome = document.getElementById("nav-home");
   const navWellbeing = document.getElementById("nav-wellbeing");
   const navFacts = document.getElementById("nav-facts");
@@ -12,11 +13,18 @@
   const navChat = document.getElementById("nav-chat");
   const themeBtn = document.getElementById("themeBtn");
 
+  const viewOverview = document.getElementById("view-overview");
   const viewHome = document.getElementById("view-home");
   const viewWellbeing = document.getElementById("view-wellbeing");
   const viewFacts = document.getElementById("view-facts");
   const viewChapters = document.getElementById("view-chapters");
   const viewChat = document.getElementById("view-chat");
+
+  const heroGoVoice = document.getElementById("hero-go-voice");
+  const heroGoReader = document.getElementById("hero-go-reader");
+  const heroGoFacts = document.getElementById("hero-go-facts");
+  const overviewFeaturedKural = document.getElementById("overview-featured-kural");
+  const overviewShuffleBtn = document.getElementById("overview-shuffle-btn");
 
   const searchForm = document.getElementById("search-form");
   const searchInput = document.getElementById("search-input");
@@ -50,21 +58,21 @@
   const clearChatBtn = document.getElementById("clear-chat-btn");
   const promptChips = document.querySelectorAll("#chat-prompts .prompt-chip");
 
-  /* Well-being Voice Studio elements */
-  const wbLiveMicBtn = document.getElementById("wb-live-mic-btn");
+  /* Live Well-being Voice Agent elements */
+  const wbLangSelect = document.getElementById("wb-lang-select");
+  const wbAutoLoop = document.getElementById("wb-auto-loop");
+  const voiceOrbContainer = document.getElementById("voice-orb-container");
+  const wbLiveSessionBtn = document.getElementById("wb-live-session-btn");
   const wbWavRecBtn = document.getElementById("wb-wav-rec-btn");
   const wbWavFile = document.getElementById("wb-wav-file");
+  const wbStopSpeakBtn = document.getElementById("wb-stop-speak-btn");
+  const wbClearVoiceBtn = document.getElementById("wb-clear-voice-btn");
   const wbVoiceStatus = document.getElementById("wb-voice-status");
+  const voiceThread = document.getElementById("voice-thread");
   const wellbeingForm = document.getElementById("wellbeing-form");
   const wellbeingInput = document.getElementById("wellbeing-input");
   const wbSubmitBtn = document.getElementById("wb-submit-btn");
   const wellbeingChips = document.querySelectorAll(".wellbeing-chip");
-  const wbResultCard = document.getElementById("wb-result-card");
-  const wbResultTitle = document.getElementById("wb-result-title");
-  const wbResultMode = document.getElementById("wb-result-mode");
-  const wbSpeakBtn = document.getElementById("wb-speak-btn");
-  const wbResultBody = document.getElementById("wb-result-body");
-  const wbKuralsWrap = document.getElementById("wb-kurals-wrap");
   const wbSaveJournalBtn = document.getElementById("wb-save-journal-btn");
   const breathRing = document.getElementById("breath-ring");
   const breathCount = document.getElementById("breath-count");
@@ -80,7 +88,10 @@
   let chaptersCache = null;
   let factsCache = null;
   let chatHistory = [];
+  let voiceHistory = [];
   let currentArtifactStyle = "plank";
+  let overviewStyle = "stele";
+  let overviewKural = null;
   let lastRenderedKurals = [];
   let lastRenderedSummary = "";
   let lastRenderedCardOptions = null;
@@ -123,6 +134,7 @@
 
   function setActiveView(view) {
     const views = {
+      overview: [viewOverview, navOverview],
       home: [viewHome, navHome],
       wellbeing: [viewWellbeing, navWellbeing],
       facts: [viewFacts, navFacts],
@@ -804,9 +816,56 @@
     }
   }
 
+  navOverview.addEventListener("click", function () {
+    setActiveView("overview");
+  });
+
   navHome.addEventListener("click", function () {
     setActiveView("home");
   });
+
+  heroGoVoice.addEventListener("click", function () {
+    setActiveView("wellbeing");
+  });
+
+  heroGoReader.addEventListener("click", function () {
+    setActiveView("home");
+  });
+
+  heroGoFacts.addEventListener("click", function () {
+    setActiveView("facts");
+    if (!factsCache) {
+      loadFactsDashboard();
+    }
+  });
+
+  overviewShuffleBtn.addEventListener("click", function () {
+    overviewStyle = window.KuralArtifacts.pickRandomArtifactStyle(overviewStyle);
+    renderOverviewFeatured();
+  });
+
+  function renderOverviewFeatured() {
+    if (!overviewKural || !overviewFeaturedKural) {
+      return;
+    }
+    while (overviewFeaturedKural.firstChild) {
+      overviewFeaturedKural.removeChild(overviewFeaturedKural.firstChild);
+    }
+    overviewFeaturedKural.appendChild(createKuralCard(overviewKural, { artifactStyle: overviewStyle }));
+  }
+
+  async function loadOverviewFeatured() {
+    const now = new Date();
+    const start = new Date(now.getFullYear(), 0, 0);
+    const dayOfYear = Math.floor((now - start) / 86400000);
+    const dailyId = ((dayOfYear * 37) % 1330) + 1;
+    try {
+      overviewKural = await fetchJson("/api/kurals/" + encodeURIComponent(String(dailyId)));
+      renderOverviewFeatured();
+    } catch (_) {
+      // Fallback handled if offline
+    }
+  }
 
   navWellbeing.addEventListener("click", function () {
     setActiveView("wellbeing");
@@ -905,7 +964,129 @@
     }
   });
 
-  /* ---------- Well-being Tamil Voice Agent Studio ---------- */
+  /* ---------- Live Conversational Voice Agent (Tamil/English + LLM) ---------- */
+  let liveSessionActive = false;
+  let speechRec = null;
+
+  function setOrbState(stateName) {
+    if (voiceOrbContainer) {
+      voiceOrbContainer.setAttribute("data-state", stateName);
+    }
+  }
+
+  function stopSpeaking() {
+    try {
+      if ("speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    } catch (_) {
+      // ignore
+    }
+    if (!liveSessionActive) {
+      setOrbState("idle");
+    }
+  }
+
+  function speakAgentReply(text, langCode, onDone) {
+    if (!("speechSynthesis" in window) || !text) {
+      setOrbState("idle");
+      if (typeof onDone === "function") {
+        onDone();
+      }
+      return;
+    }
+    try {
+      window.speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = langCode || (wbLangSelect.value === "en" ? "en-IN" : "ta-IN");
+      u.rate = 0.94;
+      setOrbState("speaking");
+      wbVoiceStatus.textContent = "🔊 Speaking response (" + u.lang + ")…";
+      u.onend = function () {
+        setOrbState("idle");
+        if (typeof onDone === "function") {
+          onDone();
+        }
+      };
+      u.onerror = function () {
+        setOrbState("idle");
+        if (typeof onDone === "function") {
+          onDone();
+        }
+      };
+      window.speechSynthesis.speak(u);
+    } catch (_) {
+      setOrbState("idle");
+      if (typeof onDone === "function") {
+        onDone();
+      }
+    }
+  }
+
+  function appendVoiceTurn(role, text, kurals, metaLabel, isError) {
+    const bubble = document.createElement("div");
+    bubble.className =
+      "chat-msg " +
+      (role === "user" ? "chat-msg-user" : "chat-msg-assistant") +
+      (isError ? " chat-msg-error" : "");
+
+    const roleLabel = document.createElement("span");
+    roleLabel.className = "chat-role-label";
+    roleLabel.textContent = role === "user"
+      ? "You (🎙 Voice / Text)"
+      : ("Thiruvalluvar Voice Agent" + (metaLabel ? " · " + metaLabel : ""));
+    bubble.appendChild(roleLabel);
+
+    if (role === "assistant" && Array.isArray(kurals) && kurals.length > 0) {
+      const kuralsWrap = document.createElement("div");
+      kuralsWrap.className = "chat-kurals-wrap";
+      kurals.forEach(function (k, idx) {
+        const wbStyle = idx === 0 ? "kolam" : window.KuralArtifacts.pickRandomArtifactStyle();
+        kuralsWrap.appendChild(createKuralCard(k, { artifactStyle: wbStyle }));
+      });
+      bubble.appendChild(kuralsWrap);
+    }
+
+    const textWrap = document.createElement("div");
+    textWrap.className = "chat-reply-text";
+    if (role === "user") {
+      const p = document.createElement("p");
+      p.textContent = String(text || "");
+      textWrap.appendChild(p);
+    } else {
+      renderFormattedReply(textWrap, text);
+    }
+    bubble.appendChild(textWrap);
+
+    if (role === "assistant" && !isError && text) {
+      const replayBtn = document.createElement("button");
+      replayBtn.type = "button";
+      replayBtn.className = "card-action-btn";
+      replayBtn.textContent = "🔊 Replay Voice";
+      replayBtn.addEventListener("click", function () {
+        speakAgentReply(text, wbLangSelect.value === "en" ? "en-IN" : "ta-IN");
+      });
+      bubble.appendChild(replayBtn);
+    }
+
+    voiceThread.appendChild(bubble);
+    voiceThread.scrollTop = voiceThread.scrollHeight;
+    return bubble;
+  }
+
+  function initVoiceWelcome() {
+    while (voiceThread.firstChild) {
+      voiceThread.removeChild(voiceThread.firstChild);
+    }
+    voiceHistory = [];
+    appendVoiceTurn(
+      "assistant",
+      "வணக்கம்! Vanakkam! I am your live Thirukkural Well-being Voice Agent. Press **Start Live Voice Conversation** (or speak/type below) and I will listen, reflect with our LLM + verified Kurals, and speak back to you.",
+      [],
+      "Ready"
+    );
+  }
+
   function renderJournal() {
     while (wbJournalList.firstChild) {
       wbJournalList.removeChild(wbJournalList.firstChild);
@@ -931,38 +1112,157 @@
     });
   }
 
-  async function requestWellbeingGuidance(query, themeKey) {
+  async function runVoiceAgentTurn(rawText, themeHint) {
+    const message = (rawText || "").trim();
+    if (!message) {
+      return;
+    }
     wbSubmitBtn.disabled = true;
-    wbVoiceStatus.textContent = "Finding Thirukkural well-being guidance…";
+    appendVoiceTurn("user", message, []);
+    wellbeingInput.value = "";
+    setOrbState("thinking");
+    wbVoiceStatus.textContent = "✨ Thinking with Thirukkural LLM & corpus…";
+    const pending = appendVoiceTurn("assistant", "Thinking…", [], "LLM");
+
     try {
-      const data = await fetchJson("/api/wellbeing", {
+      const lang = wbLangSelect.value || "ta";
+      const data = await fetchJson("/api/voice/agent", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: query || "", theme: themeKey || null }),
+        body: JSON.stringify({
+          message: message,
+          history: voiceHistory,
+          language: lang,
+          mode: themeHint || "wellbeing",
+        }),
       });
-      lastWellbeingResult = data;
-      wbResultTitle.textContent = data.title_ta + " · " + data.title_en;
-      wbResultMode.textContent = "Grounded Free Corpus (" + (data.mode || "local") + ")";
-      while (wbResultBody.firstChild) {
-        wbResultBody.removeChild(wbResultBody.firstChild);
-      }
-      renderFormattedReply(wbResultBody, data.reply);
+      voiceThread.removeChild(pending);
+      lastWellbeingResult = {
+        title_ta: data.theme || "நலவாழ்வு",
+        title_en: "Voice Guidance",
+        practice_en: data.spoken_reply || data.reply,
+        kurals: data.kurals || [],
+      };
+      appendVoiceTurn("assistant", data.reply, data.kurals || [], data.model || "local-open-corpus");
 
-      while (wbKuralsWrap.firstChild) {
-        wbKuralsWrap.removeChild(wbKuralsWrap.firstChild);
+      voiceHistory.push({ role: "user", content: message });
+      voiceHistory.push({ role: "assistant", content: data.reply });
+      if (voiceHistory.length > 10) {
+        voiceHistory = voiceHistory.slice(-10);
       }
-      (data.kurals || []).forEach(function (k, idx) {
-        const wbStyle = idx === 0 ? "kolam" : window.KuralArtifacts.pickRandomArtifactStyle();
-        wbKuralsWrap.appendChild(createKuralCard(k, { artifactStyle: wbStyle }));
+
+      const spokenText = data.spoken_reply || data.reply;
+      speakAgentReply(spokenText, data.spoken_lang, function () {
+        if (liveSessionActive && wbAutoLoop.checked) {
+          startBrowserSpeechTurn();
+        } else {
+          wbVoiceStatus.textContent = "Turn complete. Speak or type to continue.";
+        }
       });
-      wbResultCard.hidden = false;
-      wbVoiceStatus.textContent = "Ready. Click ▶ Listen in Tamil to hear the spoken well-being guide.";
     } catch (err) {
-      wbVoiceStatus.textContent = "Well-being error: " + err.message;
+      voiceThread.removeChild(pending);
+      setOrbState("idle");
+      appendVoiceTurn("assistant", "Error: " + err.message, [], "Error", true);
+      wbVoiceStatus.textContent = "Voice turn error: " + err.message;
     } finally {
       wbSubmitBtn.disabled = false;
     }
   }
+
+  function startBrowserSpeechTurn() {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      liveSessionActive = false;
+      wbLiveSessionBtn.classList.remove("is-recording");
+      wbLiveSessionBtn.textContent = "🎙 Start Live Voice Conversation";
+      wbVoiceStatus.textContent = "Live browser SpeechRecognition is unavailable here. Use '⏺ Record 16kHz WAV (IndicConformer)' or type below.";
+      return;
+    }
+    if (speechRec) {
+      return;
+    }
+    stopSpeaking();
+    const rec = new SpeechRec();
+    speechRec = rec;
+    const langTag = wbLangSelect.value === "en" ? "en-IN" : "ta-IN";
+    rec.lang = langTag;
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+    setOrbState("listening");
+    wbVoiceStatus.textContent = "🎙 Listening (" + langTag + ")… Speak naturally.";
+
+    let finalTranscript = "";
+    rec.onresult = function (event) {
+      const res = event.results[event.results.length - 1];
+      const text = res && res[0] ? res[0].transcript : "";
+      wellbeingInput.value = text;
+      if (res && res.isFinal) {
+        finalTranscript = text.trim();
+      }
+    };
+    rec.onerror = function (event) {
+      setOrbState("idle");
+      wbVoiceStatus.textContent = "Mic status: " + event.error + " (Click Start Live Voice Conversation to retry)";
+      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+        liveSessionActive = false;
+        wbLiveSessionBtn.classList.remove("is-recording");
+        wbLiveSessionBtn.textContent = "🎙 Start Live Voice Conversation";
+      }
+    };
+    rec.onend = function () {
+      speechRec = null;
+      if (finalTranscript) {
+        runVoiceAgentTurn(finalTranscript, null);
+      } else if (!liveSessionActive) {
+        setOrbState("idle");
+      } else {
+        setOrbState("idle");
+        wbVoiceStatus.textContent = "No speech detected. Click Start Live Voice Conversation or speak again.";
+      }
+    };
+    rec.start();
+  }
+
+  function stopLiveSession() {
+    liveSessionActive = false;
+    if (speechRec) {
+      try { speechRec.stop(); } catch (_) {}
+      speechRec = null;
+    }
+    stopSpeaking();
+    setOrbState("idle");
+    wbLiveSessionBtn.classList.remove("is-recording");
+    wbLiveSessionBtn.textContent = "🎙 Start Live Voice Conversation";
+    wbVoiceStatus.textContent = "Live voice session paused.";
+  }
+
+  wbLiveSessionBtn.addEventListener("click", function () {
+    if (liveSessionActive) {
+      stopLiveSession();
+      return;
+    }
+    liveSessionActive = true;
+    wbLiveSessionBtn.classList.add("is-recording");
+    wbLiveSessionBtn.textContent = "⏹ Stop Live Voice Session";
+    const langTag = wbLangSelect.value === "en" ? "en-IN" : "ta-IN";
+    const greeting = langTag === "en-IN"
+      ? "Vanakkam! I am listening. How are you feeling today?"
+      : "வணக்கம்! சொல்லுங்கள், நான் கேட்கிறேன்.";
+    speakAgentReply(greeting, langTag, function () {
+      if (liveSessionActive) {
+        startBrowserSpeechTurn();
+      }
+    });
+  });
+
+  wbStopSpeakBtn.addEventListener("click", function () {
+    stopLiveSession();
+  });
+
+  wbClearVoiceBtn.addEventListener("click", function () {
+    stopLiveSession();
+    initVoiceWelcome();
+  });
 
   wellbeingForm.addEventListener("submit", function (event) {
     event.preventDefault();
@@ -970,22 +1270,15 @@
     if (!q) {
       return;
     }
-    requestWellbeingGuidance(q, null);
+    runVoiceAgentTurn(q, null);
   });
 
   wellbeingChips.forEach(function (chip) {
     chip.addEventListener("click", function () {
       const theme = chip.getAttribute("data-theme");
       const query = chip.getAttribute("data-query") || "";
-      wellbeingInput.value = query;
-      requestWellbeingGuidance(query, theme);
+      runVoiceAgentTurn(query, theme);
     });
-  });
-
-  wbSpeakBtn.addEventListener("click", function () {
-    if (lastWellbeingResult && lastWellbeingResult.tamil_speech) {
-      speakTamilText(lastWellbeingResult.tamil_speech);
-    }
   });
 
   wbSaveJournalBtn.addEventListener("click", function () {
@@ -996,7 +1289,7 @@
     journalEntries.push({
       date: new Date().toLocaleDateString(),
       title: lastWellbeingResult.title_ta,
-      note: (wellbeingInput.value.trim() || lastWellbeingResult.title_en) + " (" + ids + ") — " + lastWellbeingResult.practice_en,
+      note: (ids ? "(" + ids + ") — " : "") + lastWellbeingResult.practice_en,
     });
     if (journalEntries.length > 30) {
       journalEntries = journalEntries.slice(-30);
@@ -1004,7 +1297,7 @@
     saveStoredArray(JOURNAL_STORAGE_KEY, journalEntries);
     renderJournal();
     wbSaveJournalBtn.textContent = "Saved ✓";
-    setTimeout(function () { wbSaveJournalBtn.textContent = "✍ Save to Well-being Journal"; }, 1400);
+    setTimeout(function () { wbSaveJournalBtn.textContent = "✍ Save Last"; }, 1400);
   });
 
   wbExportJournalBtn.addEventListener("click", function () {
@@ -1018,45 +1311,6 @@
     a.download = "thirukkural-wellbeing-journal.md";
     a.click();
     URL.revokeObjectURL(url);
-  });
-
-  /* Browser Live Tamil SpeechRecognition (Zero-Cost Fallback) */
-  let speechRec = null;
-  wbLiveMicBtn.addEventListener("click", function () {
-    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRec) {
-      wbVoiceStatus.textContent = "Live browser SpeechRecognition is unavailable here. Use Record 16kHz WAV or type below.";
-      return;
-    }
-    if (speechRec) {
-      speechRec.stop();
-      return;
-    }
-    speechRec = new SpeechRec();
-    speechRec.lang = "ta-IN";
-    speechRec.interimResults = true;
-    speechRec.maxAlternatives = 1;
-    wbLiveMicBtn.classList.add("is-recording");
-    wbLiveMicBtn.textContent = "⏹ Listening (ta-IN)…";
-    wbVoiceStatus.textContent = "Listening in Tamil (ta-IN)… Speak clearly.";
-
-    speechRec.onresult = function (event) {
-      const res = event.results[event.results.length - 1];
-      const text = res && res[0] ? res[0].transcript : "";
-      wellbeingInput.value = text;
-      if (res && res.isFinal && text.trim()) {
-        requestWellbeingGuidance(text.trim(), null);
-      }
-    };
-    speechRec.onerror = function (event) {
-      wbVoiceStatus.textContent = "Browser speech error: " + event.error;
-    };
-    speechRec.onend = function () {
-      speechRec = null;
-      wbLiveMicBtn.classList.remove("is-recording");
-      wbLiveMicBtn.textContent = "🎙 Speak Tamil (Live ta-IN)";
-    };
-    speechRec.start();
   });
 
   /* Pure Web Audio 16 kHz Mono PCM WAV Recorder for AI4Bharat IndicConformer */
@@ -1122,10 +1376,11 @@
       wellbeingInput.value = text;
       wbVoiceStatus.textContent = "IndicConformer (" + data.engine + "): " + (text || "[empty]");
       if (text) {
-        requestWellbeingGuidance(text, null);
+        runVoiceAgentTurn(text, null);
       }
     } catch (err) {
-      wbVoiceStatus.textContent = "IndicConformer info: " + err.message + " (Tip: Use '🎙 Speak Tamil (Live ta-IN)' for instant browser ASR!)";
+      setOrbState("idle");
+      wbVoiceStatus.textContent = "IndicConformer info: " + err.message + " (Tip: Use '🎙 Start Live Voice Conversation' for instant browser ASR!)";
     }
   }
 
@@ -1450,6 +1705,8 @@
   });
 
   renderJournal();
+  initVoiceWelcome();
+  loadOverviewFeatured();
   loadChapters();
   loadKuralById(1);
   initChatWelcome();

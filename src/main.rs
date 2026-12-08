@@ -911,6 +911,141 @@ async fn chat_with_kural(
     }))
 }
 
+#[derive(Debug, Deserialize)]
+struct VoiceAgentRequest {
+    message: String,
+    #[serde(default)]
+    history: Vec<ChatHistoryItem>,
+    #[serde(default = "default_voice_lang")]
+    language: String,
+}
+
+fn default_voice_lang() -> String {
+    "ta".to_string()
+}
+
+async fn voice_agent_turn(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<VoiceAgentRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let message = req.message.trim().to_string();
+    if message.is_empty() {
+        return Err(ApiError::bad_request("Please speak or type a message."));
+    }
+    if message.chars().count() > MAX_CHAT_MESSAGE_CHARS {
+        return Err(ApiError::bad_request(format!(
+            "Message exceeds maximum length of {MAX_CHAT_MESSAGE_CHARS} characters."
+        )));
+    }
+
+    let lang = req.language.trim();
+    let spoken_lang = if lang == "en" { "en-IN" } else { "ta-IN" };
+    let is_casual = AppState::is_casual_message(&message);
+    let kurals = if is_casual {
+        Vec::new()
+    } else {
+        let mut found = state.select_relevant_kurals(&message, 2);
+        if found.is_empty() {
+            if let Some(&idx) = state.kurals_by_id.get(&621) {
+                found.push(state.kurals[idx].clone());
+            }
+        }
+        found
+    };
+
+    let local_spoken = if kurals.is_empty() {
+        if lang == "en" {
+            "Vanakkam! I am your Thirukkural Well-being Voice Agent. Share how you feel or ask about any Kural.".to_string()
+        } else {
+            "வணக்கம்! நான் திருக்குறள் நலவாழ்வு குரல் துணை. உங்கள் மனநிலை அல்லது வாழ்க்கை கேள்வியைச் சொல்லுங்கள்.".to_string()
+        }
+    } else if lang == "en" {
+        let k0 = &kurals[0];
+        format!("Kural {} from {} teaches: {}", k0.id, k0.chapter_name, k0.english_text)
+    } else {
+        let k0 = &kurals[0];
+        format!(
+            "வணக்கம். {} அதிகாரத்தில் குறள் {}: {} {}",
+            k0.chapter_name_ta, k0.id, k0.tamil_line_1, k0.tamil_line_2
+        )
+    };
+
+    if let Some(api_key) = state.groq_api_key.as_ref() {
+        let lang_hint = if lang == "en" {
+            "Respond warmly in concise spoken English (2-3 sentences), referencing the verified Kural."
+        } else {
+            "Respond warmly in natural spoken Tamil (தமிழ்) in 2-3 short sentences without markdown."
+        };
+        let context_blocks: Vec<String> = kurals
+            .iter()
+            .map(|k| format!("Kural #{} ({} / {}): {} {} — {}", k.id, k.chapter_name_ta, k.chapter_name, k.tamil_line_1, k.tamil_line_2, k.english_text))
+            .collect();
+        let system_prompt = format!(
+            "You are Thiruvalluvar Live Voice Agent, a calm well-being companion grounded strictly in the Thirukkural.\n\
+            - {lang_hint}\n\
+            - Never use markdown bullets, asterisks, or headings.\n\
+            - Never invent Kural numbers outside the verified context.\n\n\
+            Verified Kurals:\n{}",
+            if context_blocks.is_empty() { "None (greeting)".to_string() } else { context_blocks.join("\n") }
+        );
+
+        let mut messages = vec![GroqMessage { role: "system".to_string(), content: system_prompt }];
+        let start_idx = req.history.len().saturating_sub(6);
+        for turn in &req.history[start_idx..] {
+            let content = turn.content.trim();
+            if (turn.role == "user" || turn.role == "assistant") && !content.is_empty() {
+                messages.push(GroqMessage {
+                    role: turn.role.clone(),
+                    content: content.chars().take(400).collect(),
+                });
+            }
+        }
+        messages.push(GroqMessage { role: "user".to_string(), content: message });
+
+        let payload = GroqChatPayload {
+            model: state.groq_chat_model.clone(),
+            messages,
+            max_tokens: 600,
+            temperature: 0.45,
+        };
+        if let Ok(resp) = state
+            .http_client
+            .post("https://api.groq.com/openai/v1/chat/completions")
+            .bearer_auth(api_key)
+            .json(&payload)
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                if let Ok(body) = resp.json::<GroqChatResponse>().await {
+                    if let Some(txt) = body.choices.into_iter().next().and_then(|c| c.message.content) {
+                        let clean = txt.trim().replace(['*', '#', '`'], "");
+                        if !clean.is_empty() {
+                            return Ok(Json(serde_json::json!({
+                                "reply": clean,
+                                "spoken_reply": clean,
+                                "spoken_lang": spoken_lang,
+                                "kurals": kurals,
+                                "theme": "voice-llm",
+                                "model": state.groq_chat_model
+                            })));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(Json(serde_json::json!({
+        "reply": local_spoken,
+        "spoken_reply": local_spoken,
+        "spoken_lang": spoken_lang,
+        "kurals": kurals,
+        "theme": if is_casual { "greeting" } else { "wellbeing" },
+        "model": "local-open-corpus"
+    })))
+}
+
 async fn api_not_found() -> ApiError {
     ApiError::not_found("API endpoint not found.")
 }
@@ -946,6 +1081,7 @@ pub fn build_router(state: Arc<AppState>, static_dir: PathBuf) -> Router {
         .route("/values", get(get_values))
         .route("/facts", get(get_facts))
         .route("/wellbeing", post(wellbeing_guide))
+        .route("/voice/agent", post(voice_agent_turn))
         .route("/chat", post(chat_with_kural))
         .fallback(api_not_found)
         .with_state(state);

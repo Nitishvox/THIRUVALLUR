@@ -8,6 +8,7 @@ from unittest.mock import patch
 from scripts.dev_preview import (
     FACTS_CACHE,
     generate_chat_reply,
+    generate_voice_agent_reply,
     is_casual_message,
     select_relevant_kurals,
 )
@@ -68,6 +69,22 @@ class TestChatEndpointLogic(unittest.TestCase):
         self.assertEqual(FACTS_CACHE["corpus"]["exact_4_plus_3_seer_kurals"], 1326)
         self.assertEqual(FACTS_CACHE["corpus"]["shortest_kural"]["id"], 1304)
         self.assertEqual(FACTS_CACHE["corpus"]["longest_kural"]["id"], 924)
+
+    def test_live_voice_agent_with_llm_and_local_fallback(self):
+        with patch.dict(os.environ, {}, clear=True):
+            local_ta = generate_voice_agent_reply("மன அழுத்தம் அமைதி வேண்டும்", [], language="ta")
+            self.assertEqual(local_ta["model"], "local-open-corpus")
+            self.assertEqual(local_ta["spoken_lang"], "ta-IN")
+            self.assertGreaterEqual(len(local_ta["kurals"]), 1)
+
+            local_en = generate_voice_agent_reply("I feel stressed", [], language="en")
+            self.assertEqual(local_en["spoken_lang"], "en-IN")
+
+        with patch.dict(os.environ, {"GROQ_API_KEY": "test-key", "GROQ_CHAT_MODEL": "openai/gpt-oss-20b"}):
+            with patch("scripts.dev_preview.Groq", _FakeGroq):
+                llm_res = generate_voice_agent_reply("How should I handle anger?", [], language="en")
+                self.assertEqual(llm_res["model"], "openai/gpt-oss-20b")
+                self.assertIn("Kural 305", llm_res["spoken_reply"])
 
 
 if __name__ == "__main__":
