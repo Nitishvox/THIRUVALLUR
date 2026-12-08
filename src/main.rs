@@ -600,6 +600,175 @@ async fn get_values(State(state): State<Arc<AppState>>) -> Json<ValuesResponse> 
     })
 }
 
+async fn get_facts(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
+    let mut exact_4_3 = 0usize;
+    let mut total_tokens = 0usize;
+    let mut unique_words: HashSet<&str> = HashSet::new();
+    let mut start_chars: HashMap<char, usize> = HashMap::new();
+    let mut word_counts: HashMap<&str, usize> = HashMap::new();
+    let mut shortest: Option<(usize, &Kural)> = None;
+    let mut longest: Option<(usize, &Kural)> = None;
+
+    for k in &state.kurals {
+        if k.tamil_line_1.split_whitespace().count() == 4 && k.tamil_line_2.split_whitespace().count() == 3 {
+            exact_4_3 += 1;
+        }
+        for w in k.tamil_text.split_whitespace() {
+            total_tokens += 1;
+            unique_words.insert(w);
+            *word_counts.entry(w).or_insert(0) += 1;
+        }
+        if let Some(ch) = k.tamil_line_1.trim().chars().next() {
+            *start_chars.entry(ch).or_insert(0) += 1;
+        }
+        let char_len = k.tamil_text.chars().filter(|&c| c != '\n').count();
+        if shortest.map_or(true, |(len, _)| char_len < len) {
+            shortest = Some((char_len, k));
+        }
+        if longest.map_or(true, |(len, _)| char_len > len) {
+            longest = Some((char_len, k));
+        }
+    }
+
+    let mut top_chars: Vec<(char, usize)> = start_chars.into_iter().collect();
+    top_chars.sort_by(|a, b| b.1.cmp(&a.1));
+    top_chars.truncate(6);
+
+    let mut top_words: Vec<(&str, usize)> = word_counts.into_iter().collect();
+    top_words.sort_by(|a, b| b.1.cmp(&a.1));
+    top_words.truncate(8);
+
+    Json(serde_json::json!({
+        "corpus": {
+            "total_kurals": state.kurals.len(),
+            "total_chapters": state.chapters.len(),
+            "total_books": state.books.len(),
+            "total_iyals": state.iyals.len(),
+            "exact_4_plus_3_seer_kurals": exact_4_3,
+            "total_tamil_tokens": total_tokens,
+            "unique_tamil_words": unique_words.len(),
+            "shortest_kural": shortest.map(|(chars, k)| serde_json::json!({
+                "id": k.id, "chars": chars, "tamil_text": k.tamil_text, "english_text": k.english_text
+            })),
+            "longest_kural": longest.map(|(chars, k)| serde_json::json!({
+                "id": k.id, "chars": chars, "tamil_text": k.tamil_text, "english_text": k.english_text
+            })),
+            "top_starting_chars": top_chars.into_iter().map(|(c, cnt)| serde_json::json!({"char": c.to_string(), "count": cnt})).collect::<Vec<_>>(),
+            "top_tamil_words": top_words.into_iter().map(|(w, cnt)| serde_json::json!({"word": w, "count": cnt})).collect::<Vec<_>>(),
+        },
+        "books": state.books,
+        "iyals": state.iyals,
+        "voice_stack": {
+            "asr_name": "AI4Bharat IndicConformer",
+            "asr_url": "https://ai4bharat.iitm.ac.in/areas/model/ASR/IndicConformer/",
+            "monolingual_ta_model": "ai4bharat/indicconformer_stt_ta_hybrid_ctc_rnnt_large",
+            "monolingual_ta_params": "~120M (17 Conformer blocks, 512 dim, Hybrid CTC-RNNT)",
+            "multilingual_model": "ai4bharat/indic-conformer-600m-multilingual",
+            "multilingual_params": "~600M (22 scheduled Indian languages including Tamil)",
+            "audio_format": "16 kHz mono PCM WAV",
+            "tts_model": "ai4bharat/indic-parler-tts + Browser ta-IN SpeechSynthesis",
+            "license": "MIT Open Source (Zero API cost)"
+        }
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+struct WellbeingRequest {
+    #[serde(default)]
+    query: String,
+    theme: Option<String>,
+}
+
+async fn wellbeing_guide(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<WellbeingRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let query = req.query.trim().to_string();
+    let theme = req.theme.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    if query.is_empty() && theme.is_none() {
+        return Err(ApiError::bad_request("Provide a Tamil/English well-being query or theme."));
+    }
+    if query.chars().count() > MAX_CHAT_MESSAGE_CHARS {
+        return Err(ApiError::bad_request("Query exceeds maximum length."));
+    }
+
+    let q_lower = query.to_lowercase();
+    let detected = theme.or_else(|| {
+        if q_lower.contains("anger") || q_lower.contains("சினம்") || q_lower.contains("கோபம்") {
+            Some("anger")
+        } else if q_lower.contains("health") || q_lower.contains("medicine") || q_lower.contains("மருந்து") || q_lower.contains("உடல்") {
+            Some("health")
+        } else if q_lower.contains("gratitude") || q_lower.contains("happy") || q_lower.contains("நன்றி") || q_lower.contains("மகிழ்ச்சி") {
+            Some("gratitude")
+        } else if q_lower.contains("friend") || q_lower.contains("lonely") || q_lower.contains("நட்பு") || q_lower.contains("தனிமை") {
+            Some("connection")
+        } else if q_lower.contains("stress") || q_lower.contains("calm") || q_lower.contains("அமைதி") || q_lower.contains("மன") {
+            Some("calm")
+        } else {
+            None
+        }
+    });
+
+    let (title_ta, title_en, ids, practice_ta, practice_en) = match detected {
+        Some("anger") => (
+            "சினம் தணிப்பு", "Anger Control & Emotional Balance", vec![301u16, 303, 305],
+            "பேசுவதற்கு முன் ஒரு நிமிடம் மௌனமாக மூச்சு விடுங்கள்.",
+            "Pause for 60 seconds before reacting; guarding against anger protects your inner peace first."
+        ),
+        Some("health") => (
+            "உடல் நலம் & உணவு ஒழுக்கம்", "Holistic Health & Mindful Living", vec![941u16, 942, 943],
+            "முன் உண்டது செரித்த பின்னரே அளவோடு உண்ணுங்கள் (குறள் 942).",
+            "Eat mindfully only when truly hungry (Kural #942), hydrate well, and give your body unhurried rest."
+        ),
+        Some("gratitude") => (
+            "நன்றி & மனமகிழ்ச்சி", "Gratitude, Joy & Kind Speech", vec![101u16, 102, 93],
+            "இன்று உங்களுக்கு உதவிய ஒருவருக்கு இனிய சொல்லால் நன்றி கூறுங்கள் (குறள் 93 & 102).",
+            "Thank one person sincerely today with warm, kind words (Kural #93 & #102)."
+        ),
+        Some("connection") => (
+            "நல்லுறவு & நட்பு", "Meaningful Connection & Friendship", vec![781u16, 783, 991],
+            "நல்ல பண்புடைய ஒரு நண்பரிடம் மனம் விட்டுப் பேசுங்கள் (குறள் 783).",
+            "Reach out to a trusted friend—genuine friendship deepens every time you connect (Kural #783)."
+        ),
+        _ => (
+            "மன அமைதி & பொறுமை", "Calm, Patience & Resilience", vec![122u16, 151, 621],
+            "4 விநாடி மூச்சை உள்ளிழுத்து, 4 விநாடி நிறுத்தி, 4 விநாடி மெதுவாக வெளியிடுங்கள்.",
+            "Take three slow 4-4-4 breaths and recall Kural #621: meet adversity with a steady smile."
+        ),
+    };
+
+    let mut kurals: Vec<Kural> = if detected.is_some() || query.is_empty() {
+        ids.iter().filter_map(|id| state.kurals_by_id.get(id).map(|&idx| state.kurals[idx].clone())).collect()
+    } else {
+        let found = state.select_relevant_kurals(&query, 3);
+        if found.is_empty() {
+            ids.iter().filter_map(|id| state.kurals_by_id.get(id).map(|&idx| state.kurals[idx].clone())).collect()
+        } else {
+            found
+        }
+    };
+    if kurals.is_empty() {
+        kurals.push(state.kurals[0].clone());
+    }
+
+    let bullets_ta = kurals.iter().map(|k| format!("குறள் {} ({}): {} {}", k.id, k.chapter_name_ta, k.tamil_line_1, k.tamil_line_2)).collect::<Vec<_>>().join(" ");
+    let bullets_en = kurals.iter().map(|k| format!("- **Kural #{}** (*{}* · {}): {}", k.id, k.chapter_name, k.chapter_name_ta, k.english_text)).collect::<Vec<_>>().join("\n");
+    let tamil_speech = format!("வணக்கம். {} குறித்த திருவள்ளுவர் வழிகாட்டுதல். {} நடைமுறைப் பயிற்சி: {}", title_ta, bullets_ta, practice_ta);
+    let reply = format!("### {} · {}\n\n{}\n\n**தமிழ் பயிற்சி (Tamil Practice):** {}\n\n**Practical Step:** {}", title_ta, title_en, bullets_en, practice_ta, practice_en);
+
+    Ok(Json(serde_json::json!({
+        "theme": detected.unwrap_or("calm"),
+        "title_ta": title_ta,
+        "title_en": title_en,
+        "reply": reply,
+        "tamil_speech": tamil_speech,
+        "practice_ta": practice_ta,
+        "practice_en": practice_en,
+        "kurals": kurals,
+        "mode": "local-open-corpus"
+    })))
+}
+
 async fn chat_with_kural(
     State(state): State<Arc<AppState>>,
     Json(req): Json<ChatRequest>,
@@ -614,11 +783,24 @@ async fn chat_with_kural(
         )));
     }
 
-    let api_key = state.groq_api_key.as_ref().ok_or_else(|| {
-        ApiError::service_unavailable("GROQ_API_KEY is not configured on the server.")
-    })?;
-
     let kurals = state.select_relevant_kurals(&message, 3);
+    let Some(api_key) = state.groq_api_key.as_ref() else {
+        let reply = if kurals.is_empty() {
+            "Vanakkam! வணக்கம்! Running in Free Local Open-Source Mode. Ask about stress, anger, health, gratitude, friendship, or any Kural number (1–1330).".to_string()
+        } else {
+            let bullets = kurals
+                .iter()
+                .map(|k| format!("- **Kural #{}** (*{}* · {}): {}", k.id, k.chapter_name, k.chapter_name_ta, k.english_text))
+                .collect::<Vec<_>>()
+                .join("\n");
+            format!("Here is verified Thirukkural wisdom matching your query:\n\n{bullets}")
+        };
+        return Ok(Json(ChatResponse {
+            reply,
+            kurals,
+            model: "local-open-corpus".to_string(),
+        }));
+    };
     let system_prompt = if kurals.is_empty() {
         "You are Thirukkural AI, a warm, concise assistant for the Thirukkural \
         (1,330 classical Tamil couplets across Virtue, Wealth, and Love).\n\n\
@@ -762,6 +944,8 @@ pub fn build_router(state: Arc<AppState>, static_dir: PathBuf) -> Router {
         .route("/search", get(search_kurals))
         .route("/chapters", get(list_chapters))
         .route("/values", get(get_values))
+        .route("/facts", get(get_facts))
+        .route("/wellbeing", post(wellbeing_guide))
         .route("/chat", post(chat_with_kural))
         .fallback(api_not_found)
         .with_state(state);

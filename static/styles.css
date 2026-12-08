@@ -847,3 +847,478 @@ select {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
+
+/* Secondary Reader Toolbar & Card Actions */
+.toolbar-secondary {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--panel-border);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.toolbar-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.inline-label {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.compact-select {
+  width: auto;
+  min-width: 150px;
+  height: 36px;
+  min-height: 36px;
+  padding: 4px 10px;
+  font-size: 0.86rem;
+}
+
+.btn-sm {
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 0.84rem;
+}
+
+.jump-wrap {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.jump-wrap input[type="number"] {
+  width: 96px;
+  height: 36px;
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 1px solid var(--panel-border);
+  border-radius: 8px;
+  background: var(--paper-bg);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 0.86rem;
+}
+
+.controls {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.card-action-btn {
+  border: 1px solid var(--panel-border);
+  background: var(--panel-bg);
+  color: var(--ink);
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-family: var(--font-ui);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.card-action-btn:hover {
+  border-color: var(--ink);
+  background: var(--paper-bg-2);
+}
+
+.card-action-btn.is-saved {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fffaf0;
+}
+
+.seer-strip {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 4px;
+  max-width: 820px;
+}
+
+.seer-pill {
+  font-family: var(--font-tamil);
+  font-size: 0.88rem;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--panel-border);
+  background: var(--panel-bg);
+  color: var(--ink);
+}
+
+.seer-pill.line-two {
+  border-style: dashed;
+}
+
+/* Multi-Artifact SVG Styling */
+.artifact-svg-wrap {
+  flex: 1 1 auto;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+}
+
+.artifact-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.artifact-stele-svg {
+  max-width: 390px;
+}
+
+.artifact-stone-svg,
+.artifact-scroll-svg,
+.artifact-kolam-svg {
+  max-width: 760px;
+}
+
+.stele-fo-text {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  font-family: var(--font-tamil);
+  font-weight: 700;
+  font-size: 1.16rem;
+  line-height: 1.85;
+  color: #2b1808;
+  padding: 4px 10px;
+}
+
+.stele-fo-text p {
+  margin: 4px 0;
+}
+
+.stone-fo-text {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  font-family: var(--font-tamil);
+  font-weight: 600;
+  font-size: 1.32rem;
+  line-height: 1.75;
+  color: #f6e3b4;
+  text-shadow: 0 2px 3px rgba(0, 0, 0, 0.8);
+}
+
+.scroll-fo-text,
+.kolam-fo-text {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  font-family: var(--font-tamil);
+  font-weight: 600;
+  font-size: 1.24rem;
+  line-height: 1.75;
+  color: #2b1808;
+}
+
+/* Well-being Voice Studio */
+.wellbeing-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 18px;
+}
+
+@media (min-width: 880px) {
+  .wellbeing-grid {
+    grid-template-columns: 1.8fr 1fr;
+    align-items: start;
+  }
+}
+
+.wellbeing-studio,
+.breath-card,
+.journal-card {
+  padding: 18px;
+}
+
+.wellbeing-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.badge-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  background: var(--paper-bg-2);
+  border: 1px solid var(--panel-border);
+  color: var(--ink-soft);
+}
+
+.mood-chips-wrap {
+  margin: 12px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.voice-controls-panel {
+  margin: 10px 0 14px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--panel-border);
+  background: var(--paper-bg);
+}
+
+.voice-buttons-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.file-upload-btn {
+  display: inline-flex;
+  align-items: center;
+}
+
+.btn.is-recording {
+  background: #b91c1c;
+  border-color: #b91c1c;
+  color: #fff;
+}
+
+.voice-status-text {
+  margin: 8px 0 0;
+  font-size: 0.86rem;
+  color: var(--ink-soft);
+}
+
+.wb-result-card {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--panel-border);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.wb-result-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.wb-result-title {
+  margin: 0 0 4px;
+  font-family: var(--font-tamil);
+  font-size: 1.18rem;
+}
+
+.wb-journal-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* Breathing Pacer */
+.breath-card {
+  text-align: center;
+}
+
+.breath-visual {
+  display: flex;
+  justify-content: center;
+  margin: 10px 0;
+}
+
+.breath-svg {
+  width: 156px;
+  height: 156px;
+}
+
+.breath-track {
+  fill: none;
+  stroke: var(--panel-border);
+  stroke-width: 4;
+}
+
+.breath-circle {
+  fill: rgba(200, 139, 72, 0.22);
+  stroke: var(--accent);
+  stroke-width: 3;
+  transition: r 1s linear, fill 0.6s ease;
+}
+
+.breath-count-text {
+  fill: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 1.3rem;
+  font-weight: 700;
+}
+
+.breath-phase-label {
+  margin: 4px 0 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.journal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.journal-note {
+  margin: 4px 0 10px;
+  font-size: 0.82rem;
+  color: var(--ink-soft);
+}
+
+.journal-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.journal-item {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--panel-border);
+  background: var(--paper-bg);
+  font-size: 0.85rem;
+}
+
+.journal-item-meta {
+  font-size: 0.75rem;
+  color: var(--ink-soft);
+  margin-bottom: 2px;
+}
+
+/* Facts & Figures Dashboard */
+.facts-dashboard {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.stats-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 12px;
+}
+
+.kpi-card {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.kpi-value {
+  font-family: var(--font-en);
+  font-size: 2rem;
+  font-weight: 600;
+  color: var(--accent);
+  line-height: 1.1;
+}
+
+.kpi-label {
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.kpi-sub {
+  font-size: 0.8rem;
+  color: var(--ink-soft);
+}
+
+.facts-two-col {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+}
+
+@media (min-width: 780px) {
+  .facts-two-col {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.facts-panel {
+  padding: 18px;
+}
+
+.bar-row {
+  display: grid;
+  grid-template-columns: 140px 1fr 56px;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+  font-size: 0.86rem;
+}
+
+.bar-track {
+  height: 12px;
+  border-radius: 999px;
+  background: var(--paper-bg-2);
+  overflow: hidden;
+  border: 1px solid var(--panel-border);
+}
+
+.bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--wood-mid), var(--accent));
+}
+
+.spec-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.9rem;
+}
+
+.spec-list li {
+  padding-bottom: 6px;
+  border-bottom: 1px dashed var(--panel-border);
+}
+
+.token-chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.token-chip {
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--panel-border);
+  background: var(--paper-bg);
+  font-family: var(--font-tamil);
+  font-size: 0.9rem;
+}

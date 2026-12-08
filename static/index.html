@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>திருக்குறள் — Thirukkural Heritage Reader &amp; AI</title>
+  <title>திருக்குறள் — Thirukkural Heritage Reader, Well-being Voice &amp; Facts</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,600;1,400;1,500&family=Noto+Sans+Tamil:wght@400;600;700&family=Noto+Serif+Tamil:wght@400;600;700&display=swap" rel="stylesheet">
@@ -22,6 +22,8 @@
       <div class="header-actions">
         <nav class="main-nav" aria-label="Primary navigation">
           <button type="button" id="nav-home" class="nav-btn is-active" aria-pressed="true">Reader &amp; Search</button>
+          <button type="button" id="nav-wellbeing" class="nav-btn" aria-pressed="false">Well-being Voice</button>
+          <button type="button" id="nav-facts" class="nav-btn" aria-pressed="false">Facts &amp; Figures</button>
           <button type="button" id="nav-chapters" class="nav-btn" aria-pressed="false">All 133 Chapters</button>
           <button type="button" id="nav-chat" class="nav-btn" aria-pressed="false">Kural AI Chat</button>
         </nav>
@@ -64,6 +66,38 @@
             <button type="button" id="random-btn" class="btn btn-primary">Random Kural</button>
           </div>
         </form>
+
+        <div class="toolbar-secondary">
+          <div class="toolbar-group">
+            <label for="book-filter" class="inline-label">Book:</label>
+            <select id="book-filter" class="compact-select" aria-label="Filter results by book">
+              <option value="">All Books (3)</option>
+              <option value="Virtue">Virtue · அறத்துப்பால்</option>
+              <option value="Wealth">Wealth · பொருட்பால்</option>
+              <option value="Love">Love · காமத்துப்பால்</option>
+            </select>
+
+            <label for="artifact-select" class="inline-label">Artifact:</label>
+            <select id="artifact-select" class="compact-select" aria-label="Choose visual artifact style">
+              <option value="plank">Palm-Leaf Plank · ஓலைச்சுவடி</option>
+              <option value="stele">Vertical Tablet · செங்குத்துச் சுவடி</option>
+              <option value="stone">Temple Stone · கல்வெட்டு</option>
+              <option value="scroll">Royal Scroll · திருமுகம்</option>
+              <option value="kolam">Kolam Mandala · கோலம்</option>
+              <option value="random">Auto-Shuffle Random · மாறுபடும் வடிவம்</option>
+            </select>
+            <button type="button" id="shuffle-artifact-btn" class="btn btn-secondary btn-sm" title="Apply a random classical artifact design">🎲 Random Design</button>
+          </div>
+
+          <div class="toolbar-group">
+            <div class="jump-wrap">
+              <input id="jump-id-input" type="number" min="1" max="1330" placeholder="# 1–1330" aria-label="Jump to Kural ID 1 to 1330">
+              <button type="button" id="jump-id-btn" class="btn btn-secondary btn-sm">Go</button>
+            </div>
+            <button type="button" id="daily-btn" class="btn btn-secondary btn-sm">☀ Daily Kural</button>
+            <button type="button" id="favorites-btn" class="btn btn-secondary btn-sm">★ Saved (<span id="fav-count">0</span>)</button>
+          </div>
+        </div>
       </div>
 
       <div id="results-meta" class="results-meta" aria-live="polite"></div>
@@ -76,11 +110,111 @@
       <div id="results-list" class="kural-list"></div>
     </section>
 
+    <!-- Well-being Tamil Voice Agent View -->
+    <section id="view-wellbeing" class="view-section" aria-labelledby="wellbeing-heading" hidden>
+      <div class="wellbeing-grid">
+        <div class="paper-panel wellbeing-studio">
+          <div class="chat-topbar">
+            <div>
+              <h2 id="wellbeing-heading" class="chat-title" lang="ta">நலவாழ்வுத் தமிழ் குரல் துணை · Well-being Voice Agent</h2>
+              <p class="chat-subtitle" lang="en">
+                100% Free &amp; Open-Source Stack: AI4Bharat IndicConformer (Tamil ASR) + Verified Thirukkural Corpus + Browser Tamil Speech.
+              </p>
+            </div>
+            <span class="badge-pill">MIT Open Source · ta-IN</span>
+          </div>
+
+          <div class="mood-chips-wrap">
+            <span class="chat-section-label">Select a Well-being Focus · மனநிலைத் தேர்வு</span>
+            <div class="chat-prompts" id="wellbeing-themes">
+              <button type="button" class="prompt-chip wellbeing-chip" data-theme="calm" data-query="மன அழுத்தம் அமைதி வேண்டும்">🌿 மன அமைதி · Calm &amp; Stress</button>
+              <button type="button" class="prompt-chip wellbeing-chip" data-theme="anger" data-query="கோபம் சினம் கட்டுப்படுத்த">🔥 சினம் தணிப்பு · Anger Balance</button>
+              <button type="button" class="prompt-chip wellbeing-chip" data-theme="health" data-query="உடல் நலம் மருந்து உணவு">💧 உடல் நலம் · Holistic Health</button>
+              <button type="button" class="prompt-chip wellbeing-chip" data-theme="gratitude" data-query="நன்றி மகிழ்ச்சி இனிய சொல்">☀ நன்றி &amp; மகிழ்ச்சி · Gratitude</button>
+              <button type="button" class="prompt-chip wellbeing-chip" data-theme="connection" data-query="நட்பு நல்லுறவு தனிமை">🤝 நல்லுறவு · Friendship</button>
+            </div>
+          </div>
+
+          <div class="voice-controls-panel">
+            <div class="voice-buttons-row">
+              <button type="button" id="wb-live-mic-btn" class="btn btn-primary">🎙 Speak Tamil (Live ta-IN)</button>
+              <button type="button" id="wb-wav-rec-btn" class="btn btn-secondary">⏺ Record 16kHz WAV → IndicConformer</button>
+              <label class="btn btn-secondary file-upload-btn" for="wb-wav-file">📁 Upload .WAV</label>
+              <input id="wb-wav-file" type="file" accept=".wav,audio/wav" class="visually-hidden">
+            </div>
+            <p id="wb-voice-status" class="voice-status-text" aria-live="polite">
+              Ready: Speak in Tamil or English, record 16 kHz mono WAV for AI4Bharat IndicConformer, or choose a mood above.
+            </p>
+          </div>
+
+          <form id="wellbeing-form" class="chat-input-bar">
+            <label for="wellbeing-input" class="visually-hidden">Describe how you feel in Tamil or English</label>
+            <input
+              id="wellbeing-input"
+              type="text"
+              maxlength="500"
+              autocomplete="off"
+              placeholder="தமிழில் அல்லது ஆங்கிலத்தில் கேளுங்கள் (e.g. மன அமைதி, how to stay calm, sleep, anger)…"
+            >
+            <button type="submit" id="wb-submit-btn" class="btn btn-primary">Guide Me</button>
+          </form>
+
+          <div id="wb-result-card" class="wb-result-card" hidden>
+            <div class="wb-result-header">
+              <div>
+                <h3 id="wb-result-title" class="wb-result-title"></h3>
+                <span id="wb-result-mode" class="badge-pill"></span>
+              </div>
+              <button type="button" id="wb-speak-btn" class="btn btn-secondary btn-sm">▶ Listen in Tamil</button>
+            </div>
+            <div id="wb-result-body" class="chat-reply-text"></div>
+            <div id="wb-kurals-wrap" class="kural-list"></div>
+            <div class="wb-journal-actions">
+              <button type="button" id="wb-save-journal-btn" class="btn btn-secondary btn-sm">✍ Save to Well-being Journal</button>
+            </div>
+          </div>
+        </div>
+
+        <aside class="wellbeing-sidebar">
+          <div class="paper-panel breath-card">
+            <h3 class="book-heading" lang="ta">மூச்சுப் பயிற்சி · 4-4-4 Calm Pacer</h3>
+            <div class="breath-visual">
+              <svg viewBox="0 0 180 180" class="breath-svg" aria-hidden="true">
+                <circle cx="90" cy="90" r="76" class="breath-track" />
+                <circle id="breath-ring" cx="90" cy="90" r="44" class="breath-circle" />
+                <text id="breath-count" x="90" y="96" text-anchor="middle" class="breath-count-text">4s</text>
+              </svg>
+            </div>
+            <p id="breath-phase" class="breath-phase-label" lang="ta">தொடங்க அழுத்தவும் · Press Start</p>
+            <button type="button" id="breath-toggle-btn" class="btn btn-primary">Start Breathing (4-4-4)</button>
+          </div>
+
+          <div class="paper-panel journal-card">
+            <div class="journal-head">
+              <h3 class="book-heading" lang="en">Well-being Journal</h3>
+              <button type="button" id="wb-export-journal-btn" class="btn btn-secondary btn-sm">Export</button>
+            </div>
+            <p class="journal-note">Stored locally in your browser (100% private &amp; free).</p>
+            <ul id="wb-journal-list" class="journal-list"></ul>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- Facts & Figures View -->
+    <section id="view-facts" class="view-section" aria-labelledby="facts-heading" hidden>
+      <div class="section-header">
+        <h2 id="facts-heading" lang="en">Thirukkural Facts, Figures &amp; Open Voice Architecture</h2>
+        <p class="section-desc" lang="en">Live metrics computed directly from the 1,330-kural open-source corpus and AI4Bharat IndicConformer specifications.</p>
+      </div>
+      <div id="facts-dashboard" class="facts-dashboard"></div>
+    </section>
+
     <!-- Chapter List View -->
     <section id="view-chapters" class="view-section" aria-labelledby="chapters-heading" hidden>
       <div class="section-header">
         <h2 id="chapters-heading" lang="en">All 133 Chapters by Book</h2>
-        <p class="section-desc" lang="en">Select any chapter to read its 10 kurals on the palm-leaf plank.</p>
+        <p class="section-desc" lang="en">Select any chapter to read its 10 kurals on your chosen artifact design.</p>
       </div>
       <div id="chapters-status" class="status-banner paper-panel" role="status" aria-live="polite" hidden>
         <p id="chapters-status-message" class="status-message"></p>
@@ -127,11 +261,12 @@
     <div class="container footer-inner" lang="en">
       <p>
         Tamil text: R. Srinivasan (1997), Tamil Wikisource. Chapter titles &amp; divisions: V. R. Ramachandra Dikshitar (1949), Project Madurai.
-        English drafts: AI-assisted drafts from <code>Devashan/thirukkural</code> (pending human Tamil review).
+        English drafts: <code>Devashan/thirukkural</code>. Tamil ASR: AI4Bharat IndicConformer (MIT).
       </p>
     </div>
   </footer>
 
+  <script src="/artifacts.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>

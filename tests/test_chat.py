@@ -5,7 +5,12 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from scripts.dev_preview import generate_chat_reply, is_casual_message, select_relevant_kurals
+from scripts.dev_preview import (
+    FACTS_CACHE,
+    generate_chat_reply,
+    is_casual_message,
+    select_relevant_kurals,
+)
 
 
 class _FakeCompletions:
@@ -52,6 +57,17 @@ class TestChatEndpointLogic(unittest.TestCase):
                 question_res = generate_chat_reply("How should a leader handle anger?", [])
                 self.assertEqual(question_res["model"], "openai/gpt-oss-20b")
                 self.assertEqual(len(question_res["kurals"]), 3)
+
+    def test_local_free_chat_fallback_and_facts_cache(self):
+        with patch.dict(os.environ, {}, clear=True):
+            res = generate_chat_reply("How to handle anger?", [])
+            self.assertEqual(res["model"], "local-open-corpus")
+            self.assertEqual(len(res["kurals"]), 3)
+
+        self.assertEqual(FACTS_CACHE["corpus"]["total_kurals"], 1330)
+        self.assertEqual(FACTS_CACHE["corpus"]["exact_4_plus_3_seer_kurals"], 1326)
+        self.assertEqual(FACTS_CACHE["corpus"]["shortest_kural"]["id"], 1304)
+        self.assertEqual(FACTS_CACHE["corpus"]["longest_kural"]["id"], 924)
 
 
 if __name__ == "__main__":

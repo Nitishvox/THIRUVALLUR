@@ -189,3 +189,143 @@ class RandomKuralTool(_ThirukkuralTool):
 
     def _run(self) -> str:
         return format_kural(self.kb.get_random())
+
+
+WELLBEING_THEMES: dict[str, dict[str, Any]] = {
+    "calm": {
+        "title_ta": "மன அமைதி & பொறுமை",
+        "title_en": "Calm, Patience & Resilience",
+        "chapters": [13, 16, 63],
+        "kural_ids": [122, 151, 621],
+        "keywords": [
+            "stress", "stressed", "anxiety", "anxious", "calm", "peace", "patience",
+            "overwhelmed", "worry", "fear", "மன அழுத்தம்", "அமைதி", "பதற்றம்", "பொறுமை", "கவலை",
+        ],
+        "practice_ta": "4 விநாடி மூச்சை உள்ளிழுத்து, 4 விநாடி நிறுத்தி, 4 விநாடி மெதுவாக வெளியிடுங்கள். 'இடுக்கண் வருங்கால் நகுக' (குறள் 621) என்ற வள்ளுவர் வாக்கை நினைவுகூருங்கள்.",
+        "practice_en": "Take three slow 4-4-4 breaths and recall Kural #621: meet adversity with a steady smile and quiet mind.",
+    },
+    "anger": {
+        "title_ta": "சினம் தணிப்பு",
+        "title_en": "Anger Control & Emotional Balance",
+        "chapters": [31, 16],
+        "kural_ids": [301, 303, 305],
+        "keywords": [
+            "anger", "angry", "rage", "frustrated", "temper", "irritated",
+            "கோபம்", "சினம்", "வெகுளாமை", "எரிச்சல்",
+        ],
+        "practice_ta": "பேசுவதற்கு முன் ஒரு நிமிடம் மௌனமாக மூச்சு விடுங்கள். கோபம் நம்மையே சுடும் நெருப்பு (குறள் 306) என்பதை உணர்ந்து சாந்தமாகுங்கள்.",
+        "practice_en": "Pause for 60 seconds before reacting. As Ch. 31 (Not Getting Angry) teaches, guarding against anger protects your inner peace first.",
+    },
+    "health": {
+        "title_ta": "உடல் நலம் & உணவு ஒழுக்கம்",
+        "title_en": "Holistic Health & Mindful Living",
+        "chapters": [95, 93],
+        "kural_ids": [941, 942, 943],
+        "keywords": [
+            "health", "medicine", "sick", "tired", "sleep", "diet", "eat", "body", "wellbeing", "wellness",
+            "உடல் நலம்", "மருந்து", "உணவு", "தூக்கம்", "ஆரோக்கியம்", "நலவாழ்வு", "களைப்பு",
+        ],
+        "practice_ta": "முன் உண்டது செரித்த பின்னரே அளவோடு உண்ணுங்கள் (குறள் 942). இன்று போதுமான நீரும் ஓய்வும் உடலுக்குக் கொடுங்கள்.",
+        "practice_en": "Eat mindfully only when truly hungry (Kural #942), hydrate well, and give your body unhurried rest.",
+    },
+    "gratitude": {
+        "title_ta": "நன்றி & மனமகிழ்ச்சி",
+        "title_en": "Gratitude, Joy & Kind Speech",
+        "chapters": [11, 10, 25],
+        "kural_ids": [101, 102, 93],
+        "keywords": [
+            "gratitude", "grateful", "thankful", "joy", "happy", "happiness", "smile", "kind", "love",
+            "நன்றி", "மகிழ்ச்சி", "சந்தோஷம்", "அன்பு", "இனிய சொல்", "கருணை",
+        ],
+        "practice_ta": "இன்று உங்களுக்கு உதவிய ஒருவருக்கு இனிய சொல்லால் நன்றி கூறுங்கள் (குறள் 93 & 102).",
+        "practice_en": "Thank one person sincerely today with warm, kind words (Kural #93 & #102).",
+    },
+    "connection": {
+        "title_ta": "நல்லுறவு & நட்பு",
+        "title_en": "Meaningful Connection & Friendship",
+        "chapters": [79, 80, 100],
+        "kural_ids": [781, 783, 991],
+        "keywords": [
+            "lonely", "alone", "friend", "friendship", "family", "relationship", "trust", "sad",
+            "தனிமை", "நட்பு", "நண்பன்", "குடும்பம்", "துக்கம்", "வருத்தம்",
+        ],
+        "practice_ta": "நல்ல பண்புடைய ஒரு நண்பரிடம் அல்லது குடும்பத்தினரிடம் மனம் விட்டுப் பேசுங்கள் (குறள் 783).",
+        "practice_en": "Reach out to a trusted friend or loved one—like a good book, genuine friendship deepens every time you connect (Kural #783).",
+    },
+}
+
+
+def build_local_wellbeing_response(
+    kb: ThirukkuralKnowledgeBase,
+    query: str,
+    theme_key: str | None = None,
+) -> dict[str, Any]:
+    """Generate a 100% free, zero-API-key bilingual Tamil+English well-being response grounded in data/kurals.json."""
+    cleaned = query.strip()
+    q_lower = cleaned.casefold()
+
+    matched_key = theme_key if theme_key in WELLBEING_THEMES else None
+    if matched_key is None:
+        best_score = 0
+        for key, cfg in WELLBEING_THEMES.items():
+            score = sum(1 for kw in cfg["keywords"] if kw in q_lower)
+            if score > best_score:
+                best_score = score
+                matched_key = key
+
+    kurals: list[dict[str, Any]] = []
+    if matched_key:
+        cfg = WELLBEING_THEMES[matched_key]
+        for kid in cfg["kural_ids"]:
+            k = kb.get_by_id(kid)
+            if k:
+                kurals.append(k)
+        title_ta = cfg["title_ta"]
+        title_en = cfg["title_en"]
+        practice_ta = cfg["practice_ta"]
+        practice_en = cfg["practice_en"]
+    else:
+        matched_key = "general"
+        kurals = kb.search(cleaned, limit=3) if cleaned else []
+        if not kurals:
+            for kid in (93, 621, 942):
+                k = kb.get_by_id(kid)
+                if k:
+                    kurals.append(k)
+        title_ta = "திருக்குறள் நலவாழ்வு வழிகாட்டி"
+        title_en = "Thirukkural Holistic Well-being"
+        practice_ta = "நல்ல எண்ணமும் இனிய சொல்லும் அமைதியான மூச்சுமே நலவாழ்வின் அடிப்படை."
+        practice_en = "Pair steady breathing with one reflection from these couplets to restore clarity today."
+
+    bullets_ta = " ".join(
+        f"குறள் {k['id']} ({k['chapter_name_ta']}): {k['tamil_line_1']} {k['tamil_line_2']}"
+        for k in kurals
+    )
+    bullets_en = "\n".join(
+        f"- **Kural #{k['id']}** (*{k['chapter_name']}* · {k['chapter_name_ta']}): {k['english_text']}"
+        for k in kurals
+    )
+
+    tamil_speech = (
+        f"வணக்கம். {title_ta} குறித்த திருவள்ளுவர் வழிகாட்டுதல். "
+        f"{bullets_ta} "
+        f"நடைமுறைப் பயிற்சி: {practice_ta}"
+    )
+
+    reply_markdown = (
+        f"### {title_ta} · {title_en}\n\n"
+        f"{bullets_en}\n\n"
+        f"**தமிழ் பயிற்சி (Tamil Practice):** {practice_ta}\n\n"
+        f"**Practical Step:** {practice_en}"
+    )
+
+    return {
+        "theme": matched_key,
+        "title_ta": title_ta,
+        "title_en": title_en,
+        "reply": reply_markdown,
+        "tamil_speech": tamil_speech,
+        "practice_ta": practice_ta,
+        "practice_en": practice_en,
+        "kurals": kurals,
+    }

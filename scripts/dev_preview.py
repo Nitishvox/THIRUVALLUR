@@ -8,19 +8,33 @@ installed on the machine. Production and Docker builds use `src/main.rs`.
 
 from __future__ import annotations
 
+import base64
 import json
 import mimetypes
 import os
 import random
 import re
+import tempfile
+from collections import Counter
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
-from dotenv import load_dotenv
-from groq import Groq
+try:
+    from dotenv import load_dotenv
+except ImportError:
+    def load_dotenv(*_args: Any, **_kwargs: Any) -> bool:
+        return False
+
+try:
+    from groq import Groq
+except ImportError:
+    Groq = None  # type: ignore[assignment]
+
+from crewai_app.tools import ThirukkuralKnowledgeBase, WELLBEING_THEMES, build_local_wellbeing_response
+from crewai_app.voice_agent import transcribe_with_indicconformer
 
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env")
@@ -64,6 +78,89 @@ def load_dataset(path: Path) -> dict[str, Any]:
 
 
 DATASET = load_dataset(DATA_PATH)
+KB = ThirukkuralKnowledgeBase(DATA_PATH)
+
+
+def compute_facts_and_figures(dataset: dict[str, Any]) -> dict[str, Any]:
+    """Compute verified corpus facts & figures directly from data/kurals.json."""
+    kurals = dataset["kurals"]
+    word_counter: Counter[str] = Counter()
+    start_char_counter: Counter[str] = Counter()
+    exact_4_3 = 0
+    shortest: tuple[int, dict[str, Any]] | None = None
+    longest: tuple[int, dict[str, Any]] | None = None
+
+    for k in kurals:
+        l1_count = len(k["tamil_line_1"].split())
+        l2_count = len(k["tamil_line_2"].split())
+        if l1_count == 4 and l2_count == 3:
+            exact_4_3 += 1
+        for w in k["tamil_text"].split():
+            word_counter[w] += 1
+        first_ch = k["tamil_line_1"].strip()[:1]
+        if first_ch:
+            start_char_counter[first_ch] += 1
+        char_len = len(k["tamil_text"].replace("\n", ""))
+        if shortest is None or char_len < shortest[0]:
+            shortest = (char_len, k)
+        if longest is None or char_len > longest[0]:
+            longest = (char_len, k)
+
+    return {
+        "corpus": {
+            "total_kurals": len(kurals),
+            "total_chapters": len(dataset["chapters"]),
+            "total_books": len(dataset["books"]),
+            "total_iyals": len(dataset["iyals"]),
+            "exact_4_plus_3_seer_kurals": exact_4_3,
+            "total_tamil_tokens": sum(word_counter.values()),
+            "unique_tamil_words": len(word_counter),
+            "shortest_kural": {
+                "id": shortest[1]["id"],
+                "chars": shortest[0],
+                "tamil_text": shortest[1]["tamil_text"],
+                "english_text": shortest[1]["english_text"],
+            } if shortest else None,
+            "longest_kural": {
+                "id": longest[1]["id"],
+                "chars": longest[0],
+                "tamil_text": longest[1]["tamil_text"],
+                "english_text": longest[1]["english_text"],
+            } if longest else None,
+            "top_starting_chars": [
+                {"char": ch, "count": cnt} for ch, cnt in start_char_counter.most_common(6)
+            ],
+            "top_tamil_words": [
+                {"word": w, "count": cnt} for w, cnt in word_counter.most_common(8)
+            ],
+        },
+        "books": dataset["books"],
+        "iyals": dataset["iyals"],
+        "wellbeing_themes": [
+            {
+                "key": key,
+                "title_ta": cfg["title_ta"],
+                "title_en": cfg["title_en"],
+                "kural_ids": cfg["kural_ids"],
+                "chapters": cfg["chapters"],
+            }
+            for key, cfg in WELLBEING_THEMES.items()
+        ],
+        "voice_stack": {
+            "asr_name": "AI4Bharat IndicConformer",
+            "asr_url": "https://ai4bharat.iitm.ac.in/areas/model/ASR/IndicConformer/",
+            "monolingual_ta_model": "ai4bharat/indicconformer_stt_ta_hybrid_ctc_rnnt_large",
+            "monolingual_ta_params": "~120M (17 Conformer blocks, 512 dim, Hybrid CTC-RNNT)",
+            "multilingual_model": "ai4bharat/indic-conformer-600m-multilingual",
+            "multilingual_params": "~600M (22 scheduled Indian languages including Tamil)",
+            "audio_format": "16 kHz mono PCM WAV",
+            "tts_model": "ai4bharat/indic-parler-tts + Browser ta-IN SpeechSynthesis",
+            "license": "MIT Open Source (Zero API cost)",
+        },
+    }
+
+
+FACTS_CACHE = compute_facts_and_figures(DATASET)
 
 
 def is_casual_message(message: str) -> bool:
@@ -185,17 +282,42 @@ def build_system_prompt(kurals: list[dict[str, Any]]) -> str:
     )
 
 
+def generate_local_chat_reply(message: str, kurals: list[dict[str, Any]]) -> dict[str, Any]:
+    """Zero-cost, offline grounded reply when GROQ_API_KEY is not configured."""
+    if not kurals:
+        return {
+            "reply": (
+                "Vanakkam! வணக்கம்! I am running in **100% Free Local Open-Source Mode** (no API key needed). "
+                "Ask me about stress, anger, health, gratitude, friendship, or any Kural number (1–1330)."
+            ),
+            "kurals": [],
+            "model": "local-open-corpus",
+        }
+    bullets = "\n".join(
+        f"- **Kural #{k['id']}** (*{k['chapter_name']}* · {k['chapter_name_ta']}): {k['english_text']}"
+        for k in kurals
+    )
+    return {
+        "reply": (
+            f"Here is verified Thirukkural wisdom matching your query:\n\n{bullets}\n\n"
+            "Click **▶** on any artifact card above to hear the Tamil recitation."
+        ),
+        "kurals": kurals,
+        "model": "local-open-corpus",
+    }
+
+
 def generate_chat_reply(message: str, history: list[dict[str, str]]) -> dict[str, Any]:
-    """Retrieve grounded Kurals (when relevant) and synthesize a reply via Groq."""
+    """Retrieve grounded Kurals (when relevant) and synthesize a reply via Groq or free local mode."""
+    kurals = select_relevant_kurals(message, limit=3)
     api_key = os.environ.get("GROQ_API_KEY")
-    if not api_key:
-        raise RuntimeError("GROQ_API_KEY is not configured in .env or environment.")
+    if not api_key or Groq is None:
+        return generate_local_chat_reply(message, kurals)
 
     model = os.environ.get("GROQ_CHAT_MODEL") or os.environ.get("MODEL", DEFAULT_CHAT_MODEL)
     if model.startswith("groq/"):
         model = model[len("groq/"):]
 
-    kurals = select_relevant_kurals(message, limit=3)
     system_prompt = build_system_prompt(kurals)
 
     messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
@@ -261,23 +383,100 @@ class ThirukkuralPreviewHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def do_POST(self) -> None:
-        parsed = urlparse(self.path)
-        if parsed.path != "/api/chat":
-            self._send_json(HTTPStatus.NOT_FOUND, {"error": "API endpoint not found."})
-            return
-
+    def _read_body(self, max_bytes: int = 32768) -> bytes | None:
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Content-Length header."})
-            return
-        if length <= 0 or length > 32768:
+            return None
+        if length <= 0 or length > max_bytes:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Request body is empty or too large."})
+            return None
+        return self.rfile.read(length)
+
+    def do_POST(self) -> None:
+        parsed = urlparse(self.path)
+
+        if parsed.path == "/api/voice/transcribe":
+            raw_body = self._read_body(max_bytes=6 * 1024 * 1024)
+            if raw_body is None:
+                return
+            ctype = (self.headers.get("Content-Type") or "").lower()
+            language = "ta"
+            decoder = "rnnt"
+            wav_bytes: bytes | None = None
+            if "application/json" in ctype:
+                try:
+                    payload = json.loads(raw_body.decode("utf-8"))
+                    b64 = str(payload.get("audio_base64", "")).strip()
+                    if "," in b64:
+                        b64 = b64.split(",", 1)[1]
+                    wav_bytes = base64.b64decode(b64)
+                    language = str(payload.get("language", "ta")).strip() or "ta"
+                    decoder = str(payload.get("decoder", "rnnt")).strip() or "rnnt"
+                except Exception:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid audio_base64 JSON payload."})
+                    return
+            else:
+                wav_bytes = raw_body
+
+            if not wav_bytes or len(wav_bytes) < 44:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Please provide a valid 16kHz mono WAV recording."})
+                return
+
+            tmp_path: Path | None = None
+            try:
+                with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
+                    tf.write(wav_bytes)
+                    tmp_path = Path(tf.name)
+                res = transcribe_with_indicconformer(tmp_path, language=language, decoder=decoder)
+                self._send_json(HTTPStatus.OK, res)
+            except RuntimeError as exc:
+                self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)})
+            except Exception as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Audio transcription failed: {exc}"})
+            finally:
+                if tmp_path is not None and tmp_path.exists():
+                    tmp_path.unlink(missing_ok=True)
+            return
+
+        if parsed.path == "/api/wellbeing":
+            raw_body = self._read_body(max_bytes=32768)
+            if raw_body is None:
+                return
+            try:
+                payload = json.loads(raw_body.decode("utf-8"))
+            except Exception:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON body."})
+                return
+            query = str(payload.get("query", "")).strip()
+            theme = payload.get("theme")
+            if theme is not None:
+                theme = str(theme).strip() or None
+            if not query and not theme:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Provide a Tamil/English well-being query or theme."})
+                return
+            if len(query) > MAX_CHAT_MESSAGE_CHARS:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"error": f"Query exceeds maximum length of {MAX_CHAT_MESSAGE_CHARS} characters."},
+                )
+                return
+            result = build_local_wellbeing_response(KB, query, theme_key=theme)
+            result["mode"] = "local-open-corpus"
+            self._send_json(HTTPStatus.OK, result)
+            return
+
+        if parsed.path != "/api/chat":
+            self._send_json(HTTPStatus.NOT_FOUND, {"error": "API endpoint not found."})
+            return
+
+        raw_body = self._read_body(max_bytes=32768)
+        if raw_body is None:
             return
 
         try:
-            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+            payload = json.loads(raw_body.decode("utf-8"))
         except Exception:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON body."})
             return
@@ -306,6 +505,10 @@ class ThirukkuralPreviewHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
         qs = parse_qs(parsed.query)
+
+        if path == "/api/facts":
+            self._send_json(HTTPStatus.OK, FACTS_CACHE)
+            return
 
         if path == "/api/health":
             self._send_json(

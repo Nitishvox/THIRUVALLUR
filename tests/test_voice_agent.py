@@ -3,11 +3,22 @@
 import os
 import tempfile
 import unittest
+import wave
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from crewai_app.voice_agent import clean_text_for_tts, synthesize_speech, transcribe_audio
+import numpy as np
+
+from crewai_app.tools import ThirukkuralKnowledgeBase, build_local_wellbeing_response
+from crewai_app.voice_agent import (
+    _read_wav_pcm_float,
+    clean_text_for_tts,
+    run_wellbeing_voice_agent,
+    synthesize_speech,
+    transcribe_audio,
+    transcribe_with_indicconformer,
+)
 
 
 class _FakeSpeechResponse:
@@ -69,6 +80,38 @@ class TestVoiceAgent(unittest.TestCase):
                 with self.assertRaises(RuntimeError) as ctx:
                     transcribe_audio(audio_in)
                 self.assertIn("GROQ_API_KEY", str(ctx.exception))
+
+    def test_wav_resampling_and_indicconformer_hf_router_mock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wav_path = Path(tmp) / "ta_sample.wav"
+            samples = (np.sin(2 * np.pi * 440 * np.arange(8000) / 8000.0) * 10000).astype(np.int16)
+            with wave.open(str(wav_path), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(8000)
+                wf.writeframes(samples.tobytes())
+
+            resampled, sr = _read_wav_pcm_float(wav_path)
+            self.assertEqual(sr, 16000)
+            self.assertEqual(len(resampled), 16000)
+
+            fake_resp = SimpleNamespace(status_code=200, json=lambda: {"text": "மன அமைதி வேண்டும்"}, text="")
+            with patch.dict("sys.modules", {"torch": None, "nemo": None, "nemo.collections": None, "nemo.collections.asr": None}):
+                with patch("requests.post", return_value=fake_resp):
+                    res = transcribe_with_indicconformer(wav_path, language="ta", hf_token="hf_mock")
+                    self.assertEqual(res["text"], "மன அமைதி வேண்டும்")
+                    self.assertEqual(res["engine"], "ai4bharat-indicconformer-hf-inference")
+
+    def test_local_wellbeing_guide_and_voice_agent_zero_key(self):
+        kb = ThirukkuralKnowledgeBase()
+        out = build_local_wellbeing_response(kb, "மன அமைதி வேண்டும்")
+        self.assertEqual(out["theme"], "calm")
+        self.assertGreaterEqual(len(out["kurals"]), 1)
+        self.assertIn("நடைமுறைப் பயிற்சி", out["tamil_speech"])
+
+        res = run_wellbeing_voice_agent(text_query="கோபம் கட்டுப்படுத்த", speak=False)
+        self.assertEqual(res["theme"], "anger")
+        self.assertIn("305", " ".join(str(k["id"]) for k in res["kurals"]))
 
 
 if __name__ == "__main__":
