@@ -5,7 +5,6 @@
   const FAV_STORAGE_KEY = "thirukkural_favorites_v1";
   const JOURNAL_STORAGE_KEY = "thirukkural_wellbeing_journal_v1";
 
-  const navOverview = document.getElementById("nav-overview");
   const navHome = document.getElementById("nav-home");
   const navWellbeing = document.getElementById("nav-wellbeing");
   const navFacts = document.getElementById("nav-facts");
@@ -13,18 +12,11 @@
   const navChat = document.getElementById("nav-chat");
   const themeBtn = document.getElementById("themeBtn");
 
-  const viewOverview = document.getElementById("view-overview");
   const viewHome = document.getElementById("view-home");
   const viewWellbeing = document.getElementById("view-wellbeing");
   const viewFacts = document.getElementById("view-facts");
   const viewChapters = document.getElementById("view-chapters");
   const viewChat = document.getElementById("view-chat");
-
-  const heroGoVoice = document.getElementById("hero-go-voice");
-  const heroGoReader = document.getElementById("hero-go-reader");
-  const heroGoFacts = document.getElementById("hero-go-facts");
-  const overviewFeaturedKural = document.getElementById("overview-featured-kural");
-  const overviewShuffleBtn = document.getElementById("overview-shuffle-btn");
 
   const searchForm = document.getElementById("search-form");
   const searchInput = document.getElementById("search-input");
@@ -90,8 +82,6 @@
   let chatHistory = [];
   let voiceHistory = [];
   let currentArtifactStyle = "plank";
-  let overviewStyle = "stele";
-  let overviewKural = null;
   let lastRenderedKurals = [];
   let lastRenderedSummary = "";
   let lastRenderedCardOptions = null;
@@ -134,7 +124,6 @@
 
   function setActiveView(view) {
     const views = {
-      overview: [viewOverview, navOverview],
       home: [viewHome, navHome],
       wellbeing: [viewWellbeing, navWellbeing],
       facts: [viewFacts, navFacts],
@@ -816,56 +805,9 @@
     }
   }
 
-  navOverview.addEventListener("click", function () {
-    setActiveView("overview");
-  });
-
   navHome.addEventListener("click", function () {
     setActiveView("home");
   });
-
-  heroGoVoice.addEventListener("click", function () {
-    setActiveView("wellbeing");
-  });
-
-  heroGoReader.addEventListener("click", function () {
-    setActiveView("home");
-  });
-
-  heroGoFacts.addEventListener("click", function () {
-    setActiveView("facts");
-    if (!factsCache) {
-      loadFactsDashboard();
-    }
-  });
-
-  overviewShuffleBtn.addEventListener("click", function () {
-    overviewStyle = window.KuralArtifacts.pickRandomArtifactStyle(overviewStyle);
-    renderOverviewFeatured();
-  });
-
-  function renderOverviewFeatured() {
-    if (!overviewKural || !overviewFeaturedKural) {
-      return;
-    }
-    while (overviewFeaturedKural.firstChild) {
-      overviewFeaturedKural.removeChild(overviewFeaturedKural.firstChild);
-    }
-    overviewFeaturedKural.appendChild(createKuralCard(overviewKural, { artifactStyle: overviewStyle }));
-  }
-
-  async function loadOverviewFeatured() {
-    const now = new Date();
-    const start = new Date(now.getFullYear(), 0, 0);
-    const dayOfYear = Math.floor((now - start) / 86400000);
-    const dailyId = ((dayOfYear * 37) % 1330) + 1;
-    try {
-      overviewKural = await fetchJson("/api/kurals/" + encodeURIComponent(String(dailyId)));
-      renderOverviewFeatured();
-    } catch (_) {
-      // Fallback handled if offline
-    }
-  }
 
   navWellbeing.addEventListener("click", function () {
     setActiveView("wellbeing");
@@ -1706,7 +1648,6 @@
 
   renderJournal();
   initVoiceWelcome();
-  loadOverviewFeatured();
   loadChapters();
   loadKuralById(1);
   initChatWelcome();

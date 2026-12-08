@@ -21,12 +21,11 @@
       </div>
       <div class="header-actions">
         <nav class="main-nav" aria-label="Primary navigation">
-          <button type="button" id="nav-overview" class="nav-btn is-active" aria-pressed="true">Overview</button>
-          <button type="button" id="nav-home" class="nav-btn" aria-pressed="false">Reader &amp; Search</button>
+          <button type="button" id="nav-home" class="nav-btn is-active" aria-pressed="true">Reader &amp; Search</button>
           <button type="button" id="nav-wellbeing" class="nav-btn" aria-pressed="false">Live Voice Agent</button>
           <button type="button" id="nav-facts" class="nav-btn" aria-pressed="false">Facts &amp; Figures</button>
-          <button type="button" id="nav-chapters" class="nav-btn" aria-pressed="false">133 Chapters</button>
-          <button type="button" id="nav-chat" class="nav-btn" aria-pressed="false">AI Chat</button>
+          <button type="button" id="nav-chapters" class="nav-btn" aria-pressed="false">All 133 Chapters</button>
+          <button type="button" id="nav-chat" class="nav-btn" aria-pressed="false">Kural AI Chat</button>
         </nav>
         <button type="button" id="themeBtn" class="theme-toggle" aria-label="Toggle light or dark theme">☾ Theme</button>
       </div>
@@ -34,154 +33,8 @@
   </header>
 
   <main id="main-content" class="container">
-    <!-- Main Overview / Project Showcase View -->
-    <section id="view-overview" class="view-section" aria-labelledby="overview-heading">
-      <div class="hero-card paper-panel">
-        <div class="hero-copy">
-          <span class="badge-pill">100% Open-Source Corpus · AI4Bharat Tamil ASR · LLM Voice Agent</span>
-          <h2 id="overview-heading" class="hero-title" lang="ta">
-            திருக்குறள் நலவாழ்வு &amp; நேரடித் தமிழ் குரல் துணை
-          </h2>
-          <p class="hero-lead" lang="en">
-            An interactive bilingual sanctuary uniting Thiruvalluvar’s <strong>1,330 verified couplets</strong> with a
-            <strong>live turn-by-turn Voice Agent</strong> for mental calm, emotional balance, and everyday wisdom—rendered across
-            <strong>5 classical Tamil heritage SVG artifacts</strong>.
-          </p>
-          <div class="hero-cta-row">
-            <button type="button" id="hero-go-voice" class="btn btn-primary">🎙 Start Live Voice Agent</button>
-            <button type="button" id="hero-go-reader" class="btn btn-secondary">📜 Open Palm-Leaf Reader</button>
-            <button type="button" id="hero-go-facts" class="btn btn-secondary">📊 Explore Facts &amp; Figures</button>
-          </div>
-        </div>
-
-        <!-- Custom Heritage Palm-Leaf & Lotus SVG Emblem -->
-        <div class="hero-art" aria-hidden="true">
-          <svg viewBox="0 0 360 320" class="hero-svg" role="img">
-            <defs>
-              <radialGradient id="heroGlow" cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stop-color="#e5b869" stop-opacity="0.45"/>
-                <stop offset="70%" stop-color="#b9803f" stop-opacity="0.12"/>
-                <stop offset="100%" stop-color="#4A300F" stop-opacity="0"/>
-              </radialGradient>
-              <linearGradient id="heroLeaf" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stop-color="#f3dfae"/>
-                <stop offset="55%" stop-color="#d9a86a"/>
-                <stop offset="100%" stop-color="#9e6931"/>
-              </linearGradient>
-              <filter id="heroShadow" x="-15%" y="-15%" width="130%" height="140%">
-                <feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="#4A300F" flood-opacity="0.32"/>
-              </filter>
-            </defs>
-            <circle cx="180" cy="160" r="145" fill="url(#heroGlow)"/>
-            <circle cx="180" cy="160" r="118" fill="none" stroke="#b9803f" stroke-width="1.2" stroke-dasharray="5 5" opacity="0.55"/>
-            <circle cx="180" cy="160" r="96" fill="none" stroke="#8a4a2a" stroke-width="1" opacity="0.4"/>
-
-            <!-- Vertical Olai Chuvadi Stack -->
-            <g filter="url(#heroShadow)">
-              <rect x="96" y="64" width="168" height="192" rx="16" fill="url(#heroLeaf)" stroke="#7a4b1e" stroke-width="1.8"/>
-              <rect x="108" y="76" width="144" height="168" rx="10" fill="none" stroke="#6b3f1f" stroke-width="1" stroke-dasharray="4 3" opacity="0.6"/>
-              <circle cx="132" cy="96" r="7" fill="#6b2615"/>
-              <circle cx="228" cy="96" r="7" fill="#6b2615"/>
-              <text x="180" y="138" text-anchor="middle" fill="#2b1808" font-family="Noto Serif Tamil, serif" font-size="22" font-weight="700">திருக்குறள்</text>
-              <text x="180" y="168" text-anchor="middle" fill="#5c2f17" font-family="Noto Sans Tamil, sans-serif" font-size="12" font-weight="600">1,330 · 4+3 சீர்</text>
-              <line x1="126" y1="184" x2="234" y2="184" stroke="#6b3f1f" stroke-width="1" opacity="0.45"/>
-              <text x="180" y="210" text-anchor="middle" fill="#3a2210" font-family="EB Garamond, Georgia, serif" font-size="13" font-style="italic">Virtue · Wealth · Love</text>
-            </g>
-
-            <!-- Ezhuthaani (Stylus) & Voice Wave -->
-            <line x1="252" y1="242" x2="314" y2="94" stroke="#5c2f17" stroke-width="5" stroke-linecap="round"/>
-            <polygon points="249,249 258,239 246,236" fill="#2b1808"/>
-            <path d="M44 160 Q58 134 72 160 T100 160" fill="none" stroke="#c88b48" stroke-width="2.5" stroke-linecap="round"/>
-          </svg>
-        </div>
-      </div>
-
-      <!-- 3 Core Pillars with Custom Inline SVGs -->
-      <div class="overview-pillars">
-        <article class="paper-panel pillar-card">
-          <svg viewBox="0 0 64 64" class="pillar-icon" aria-hidden="true">
-            <circle cx="32" cy="32" r="28" fill="rgba(200,139,72,0.16)" stroke="#b9803f" stroke-width="1.5"/>
-            <path d="M16 24h32v16H16z" fill="#d9a86a" stroke="#6b3f1f" stroke-width="1.5" rx="4"/>
-            <circle cx="22" cy="32" r="2.5" fill="#6b2615"/>
-            <circle cx="42" cy="32" r="2.5" fill="#6b2615"/>
-            <line x1="27" y1="30" x2="37" y2="30" stroke="#3a2210" stroke-width="2"/>
-            <line x1="28" y1="35" x2="36" y2="35" stroke="#3a2210" stroke-width="2"/>
-          </svg>
-          <h3>5 Heritage SVG Artifacts</h3>
-          <p>Read any Kural on a Palm-Leaf Plank, Vertical Parchment Tablet, Chola Temple Stone, Royal Scroll, or Kolam Mandala—or auto-shuffle randomly.</p>
-        </article>
-
-        <article class="paper-panel pillar-card">
-          <svg viewBox="0 0 64 64" class="pillar-icon" aria-hidden="true">
-            <circle cx="32" cy="32" r="28" fill="rgba(200,139,72,0.16)" stroke="#b9803f" stroke-width="1.5"/>
-            <rect x="27" y="16" width="10" height="18" rx="5" fill="#6b2615"/>
-            <path d="M21 29a11 11 0 0 0 22 0" fill="none" stroke="#6b3f1f" stroke-width="2.2" stroke-linecap="round"/>
-            <line x1="32" y1="40" x2="32" y2="48" stroke="#6b3f1f" stroke-width="2.2" stroke-linecap="round"/>
-            <line x1="25" y1="48" x2="39" y2="48" stroke="#6b3f1f" stroke-width="2.2" stroke-linecap="round"/>
-          </svg>
-          <h3>Live Tamil Voice Agent</h3>
-          <p>Turn-by-turn hands-free voice loop: AI4Bharat IndicConformer / Browser <code>ta-IN</code> ASR → <code>openai/gpt-oss-20b</code> LLM (or free local corpus) → Spoken Voice Reply.</p>
-        </article>
-
-        <article class="paper-panel pillar-card">
-          <svg viewBox="0 0 64 64" class="pillar-icon" aria-hidden="true">
-            <circle cx="32" cy="32" r="28" fill="rgba(200,139,72,0.16)" stroke="#b9803f" stroke-width="1.5"/>
-            <path d="M32 18c5 7 12 10 12 18a12 12 0 1 1-24 0c0-8 7-11 12-18z" fill="#d9a86a" stroke="#6b3f1f" stroke-width="1.6"/>
-            <circle cx="32" cy="36" r="4" fill="#6b2615"/>
-          </svg>
-          <h3>Well-being &amp; Mindfulness</h3>
-          <p>Emotional guidance across Calm, Anger Balance, Holistic Health, Gratitude &amp; Friendship, paired with a 4-4-4 Breathing Pacer and private local Journal.</p>
-        </article>
-      </div>
-
-      <!-- Architecture Pipeline SVG Diagram -->
-      <div class="paper-panel pipeline-panel">
-        <h3 class="book-heading" lang="en">How the Live Open-Source Voice &amp; Grounded LLM Pipeline Works</h3>
-        <svg viewBox="0 0 920 136" class="pipeline-svg" role="img" aria-label="Voice pipeline: Mic input to IndicConformer ASR to Grounded LLM to Spoken Tamil Output">
-          <defs>
-            <marker id="pipeArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="#b9803f"/>
-            </marker>
-          </defs>
-          <rect x="10" y="24" width="190" height="88" rx="12" class="pipe-box"/>
-          <text x="105" y="56" text-anchor="middle" class="pipe-title">1. Voice Input</text>
-          <text x="105" y="78" text-anchor="middle" class="pipe-sub">Live ta-IN / 16kHz WAV</text>
-          <text x="105" y="96" text-anchor="middle" class="pipe-sub">Auto-Continue Loop</text>
-
-          <line x1="204" y1="68" x2="236" y2="68" stroke="#b9803f" stroke-width="2.2" marker-end="url(#pipeArrow)"/>
-
-          <rect x="242" y="24" width="204" height="88" rx="12" class="pipe-box"/>
-          <text x="344" y="56" text-anchor="middle" class="pipe-title">2. AI4Bharat ASR</text>
-          <text x="344" y="78" text-anchor="middle" class="pipe-sub">IndicConformer (MIT)</text>
-          <text x="344" y="96" text-anchor="middle" class="pipe-sub">120M TA / 600M Multi</text>
-
-          <line x1="450" y1="68" x2="482" y2="68" stroke="#b9803f" stroke-width="2.2" marker-end="url(#pipeArrow)"/>
-
-          <rect x="488" y="24" width="204" height="88" rx="12" class="pipe-box"/>
-          <text x="590" y="56" text-anchor="middle" class="pipe-title">3. Grounded LLM</text>
-          <text x="590" y="78" text-anchor="middle" class="pipe-sub">openai/gpt-oss-20b / Ollama</text>
-          <text x="590" y="96" text-anchor="middle" class="pipe-sub">+ 1,330 Kurals RAG</text>
-
-          <line x1="696" y1="68" x2="728" y2="68" stroke="#b9803f" stroke-width="2.2" marker-end="url(#pipeArrow)"/>
-
-          <rect x="734" y="24" width="176" height="88" rx="12" class="pipe-box"/>
-          <text x="822" y="56" text-anchor="middle" class="pipe-title">4. Spoken Reply</text>
-          <text x="822" y="78" text-anchor="middle" class="pipe-sub">Tamil &amp; English TTS</text>
-          <text x="822" y="96" text-anchor="middle" class="pipe-sub">+ Heritage Artifact Card</text>
-        </svg>
-      </div>
-
-      <div class="paper-panel overview-daily-panel">
-        <div class="overview-daily-head">
-          <h3 class="book-heading" lang="ta">இன்றைய குறள் · Featured Kural Artifact</h3>
-          <button type="button" id="overview-shuffle-btn" class="btn btn-secondary btn-sm">🎲 Switch Artifact Design</button>
-        </div>
-        <div id="overview-featured-kural" class="kural-list"></div>
-      </div>
-    </section>
-
-    <!-- Reader & Search View -->
-    <section id="view-home" class="view-section" aria-labelledby="home-heading" hidden>
+    <!-- Home / Reader & Search View -->
+    <section id="view-home" class="view-section" aria-labelledby="home-heading">
       <h2 id="home-heading" class="visually-hidden">Search and browse Kurals</h2>
 
       <div class="controls-card paper-panel">
@@ -382,6 +235,35 @@
       <div class="section-header">
         <h2 id="facts-heading" lang="en">Thirukkural Facts, Figures &amp; Open Voice Architecture</h2>
         <p class="section-desc" lang="en">Live metrics computed directly from the 1,330-kural open-source corpus and AI4Bharat IndicConformer specifications.</p>
+      </div>
+      <div class="paper-panel pipeline-panel" style="margin-bottom: 18px;">
+        <h3 class="book-heading" lang="en">Live Open-Source Tamil Voice &amp; Grounded LLM Pipeline</h3>
+        <svg viewBox="0 0 920 136" class="pipeline-svg" role="img" aria-label="Voice pipeline: Mic input to IndicConformer ASR to Grounded LLM to Spoken Tamil Output">
+          <defs>
+            <marker id="pipeArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#b9803f"/>
+            </marker>
+          </defs>
+          <rect x="10" y="24" width="190" height="88" rx="12" class="pipe-box"/>
+          <text x="105" y="56" text-anchor="middle" class="pipe-title">1. Voice Input</text>
+          <text x="105" y="78" text-anchor="middle" class="pipe-sub">Live ta-IN / 16kHz WAV</text>
+          <text x="105" y="96" text-anchor="middle" class="pipe-sub">Auto-Continue Loop</text>
+          <line x1="204" y1="68" x2="236" y2="68" stroke="#b9803f" stroke-width="2.2" marker-end="url(#pipeArrow)"/>
+          <rect x="242" y="24" width="204" height="88" rx="12" class="pipe-box"/>
+          <text x="344" y="56" text-anchor="middle" class="pipe-title">2. AI4Bharat ASR</text>
+          <text x="344" y="78" text-anchor="middle" class="pipe-sub">IndicConformer (MIT)</text>
+          <text x="344" y="96" text-anchor="middle" class="pipe-sub">120M TA / 600M Multi</text>
+          <line x1="450" y1="68" x2="482" y2="68" stroke="#b9803f" stroke-width="2.2" marker-end="url(#pipeArrow)"/>
+          <rect x="488" y="24" width="204" height="88" rx="12" class="pipe-box"/>
+          <text x="590" y="56" text-anchor="middle" class="pipe-title">3. Grounded LLM</text>
+          <text x="590" y="78" text-anchor="middle" class="pipe-sub">openai/gpt-oss-20b / Ollama</text>
+          <text x="590" y="96" text-anchor="middle" class="pipe-sub">+ 1,330 Kurals RAG</text>
+          <line x1="696" y1="68" x2="728" y2="68" stroke="#b9803f" stroke-width="2.2" marker-end="url(#pipeArrow)"/>
+          <rect x="734" y="24" width="176" height="88" rx="12" class="pipe-box"/>
+          <text x="822" y="56" text-anchor="middle" class="pipe-title">4. Spoken Reply</text>
+          <text x="822" y="78" text-anchor="middle" class="pipe-sub">Tamil &amp; English TTS</text>
+          <text x="822" y="96" text-anchor="middle" class="pipe-sub">+ Heritage Artifact Card</text>
+        </svg>
       </div>
       <div id="facts-dashboard" class="facts-dashboard"></div>
     </section>
