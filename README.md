@@ -340,4 +340,4 @@ curl http://localhost:3000/api/voice/tts/status
 
 ## License
 
-> *Add the project licence here.*
+Original project code is licensed under the [MIT License](LICENSE). Third-party datasets, text, voice models, and other assets are not relicensed by this notice and remain subject to their own terms; see [SOURCE.md](SOURCE.md) and the attributions above.
