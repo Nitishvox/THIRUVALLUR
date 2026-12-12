@@ -1096,8 +1096,7 @@ fn groq_chat_stream(
     kurals: Vec<Kural>,
     model: String,
 ) -> SseStream {
-    let byte_stream = Box::pin(resp.bytes_stream())
-        as std::pin::Pin<Box<dyn futures_util::Stream<Item = Result<reqwest::Bytes, reqwest::Error>> + Send>>;
+    let byte_stream = resp.bytes_stream().boxed();
     futures_util::stream::unfold(
         (byte_stream, String::new(), String::new(), kurals, model, false),
         |(mut stream, mut buffer, mut full, kurals, model, done)| async move {
@@ -1413,6 +1412,7 @@ async fn voice_agent_turn(
             messages,
             max_tokens: 512,
             temperature: 0.55,
+            stream: false,
         };
         if let Ok(resp) = state
             .http_client
