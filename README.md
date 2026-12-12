@@ -6,7 +6,7 @@ A bilingual (Tamil + English) Thirukkural platform built from the `Devashan/thir
 2. **CrewAI Agentic AI** (`crewai_app/`) — two-agent CrewAI workflow (`Thirukkural Text & Value Scholar` + `Thirukkural Ethics & Wisdom Guide`) grounded in `data/kurals.json`.
 3. **Rust + Axum Web Server** (`src/main.rs`) — loads `data/kurals.json` into memory at startup, serves `/api/*` endpoints and the static frontend under `static/`.
 4. **Vanilla HTML/CSS/JS Frontend** (`static/`) — responsive mobile-first Tamil (`lang="ta"`, Noto Sans Tamil) and English reader with debounced search, chapter browser, and random kural view.
-5. **Docker & Render Deployment** (`Dockerfile`, `render.yaml`) — single-container deployment without Python in the runtime image.
+5. **Docker, Render & Vercel Deployment** (`Dockerfile`, `render.yaml`, `vercel.json`) — single-container deployment without Python in the runtime image.
 
 ---
 
@@ -181,14 +181,14 @@ By default the server listens on `http://0.0.0.0:3000` (configurable via `PORT`,
 
 ---
 
-## 4. Containerize & Deploy on Render
+## 4. Containerize & Deploy on Render or Vercel
 
 Build and run locally with Docker (the image downloads the Piper runtime and Tamil
 voice model during the build):
 
 ```bash
 docker build -t thirukkural-explorer .
-docker run -p 3000:3000 thirukkural-explorer
+docker run -p 3000:80 thirukkural-explorer
 ```
 
 Verify the container and server-side voice:
@@ -203,3 +203,10 @@ Deploy on Render:
 2. Create a new **Web Service** on Render connected to the repo with runtime **Docker** (or use `render.yaml` Blueprint).
 3. Set Health Check Path to `/api/health` and choose a nearby region (e.g., **Singapore**).
 4. Enable auto-deploy from `main`.
+
+Deploy on Vercel:
+1. Import this repository into Vercel. The root `vercel.json` routes all paths to the Docker container service.
+2. Set `GROQ_API_KEY` in the Vercel project environment variables to enable Groq-backed chat and voice-agent replies.
+3. Deploy with the **Container Runtime**. The image listens on port `80` by default; Render can still override `PORT` for its own service.
+
+Vercel's Container Runtime and Services are currently in beta. On the Hobby plan, containers scale down after 5 minutes without traffic and function usage limits apply, so expect a cold start after idle periods.

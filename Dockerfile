@@ -28,7 +28,7 @@ RUN mkdir -p /app/voice /opt && \
     test -s /app/voice/ta_IN-HemaLatha-medium.onnx && \
     test -s /app/voice/ta_IN-HemaLatha-medium.onnx.json
 
-ENV PORT=3000
+ENV PORT=80
 ENV DATA_PATH=/app/data/kurals.json
 ENV STATIC_DIR=/app/static
 ENV LD_LIBRARY_PATH=/opt/piper
@@ -38,7 +38,7 @@ ENV PIPER_CONFIG=/app/voice/ta_IN-HemaLatha-medium.onnx.json
 ENV PIPER_TAMIL_VOICE=ta_IN-HemaLatha-medium
 
 USER appuser
-EXPOSE 3000
+EXPOSE 80
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 CMD curl -fsS "http://127.0.0.1:${PORT}/api/health" >/dev/null || exit 1
 
 CMD ["./thirukkural-web"]
