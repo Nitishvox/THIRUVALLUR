@@ -114,9 +114,15 @@ How the live conversation behaves:
 - **Speech starts quickly.** The Tamil voice is synthesised sentence-group by sentence-group
   and the next group is prepared while the current one plays, so the first words arrive in
   about 3 seconds instead of waiting ~6 seconds for the whole answer.
-- **Use the preview server for the Tamil voice.** The Rust API (`cargo run`) serves the
-  same page but has no `/api/voice/tts`, so Tamil falls back to the browser voice there.
-  Run `python -m scripts.dev_preview` to hear the female Tamil voice.
+- **Tamil voice in production and Docker.** The Rust server uses Piper when
+  `PIPER_BIN`, `PIPER_MODEL`, and `PIPER_CONFIG` point to an installed Piper binary
+  and Tamil voice. The Docker image bundles the Piper Linux binary and the
+  `ta_IN-HemaLatha-medium` voice, so the Kural player and Tamil replies use server audio.
+  Without those files, playback falls back to the browser voice. The Python preview
+  server also supports Piper and optional Indic Parler-TTS.
+- **Speech recognition in production.** The Rust server does not bundle IndicConformer;
+  live microphone input uses the browser speech-recognition API. WAV transcription
+  through the server is available only in the Python preview server.
 - **Short, spoken-style answers.** Greetings, thanks, goodbyes and "how are you" get a
   conversational answer instead of a couplet. A wellbeing question gets one leading Kural,
   one short practice and one open question. Naming a Kural ("kural 621", "குறள் 1330")
@@ -132,10 +138,11 @@ Environment variables:
 - `PIPER_SENTENCE_SILENCE` — pause between sentences in seconds, default `0.25`
 - `INDIC_PARLER_TTS_MODEL` — override the Parler-TTS model id
 
-Voice endpoints (Python preview server, used by the web UI):
+Voice endpoints:
 
-- `GET /api/voice/tts/status` — which free Tamil female voices are ready
-- `POST /api/voice/tts` with `{"text": "..."}` — returns 22.05 kHz WAV audio
+- `GET /api/voice/tts/status` — Piper voice readiness
+- `POST /api/voice/tts` with `{"text": "..."}` — returns WAV audio when Piper is installed
+- `POST /api/voice/transcribe` — Python preview only; the Rust server returns `503`
 
 ```bash
 python -m scripts.dev_preview
@@ -176,11 +183,19 @@ By default the server listens on `http://0.0.0.0:3000` (configurable via `PORT`,
 
 ## 4. Containerize & Deploy on Render
 
-Build and run locally with Docker:
+Build and run locally with Docker (the image downloads the Piper runtime and Tamil
+voice model during the build):
 
 ```bash
 docker build -t thirukkural-explorer .
 docker run -p 3000:3000 thirukkural-explorer
+```
+
+Verify the container and server-side voice:
+
+```bash
+curl http://localhost:3000/api/health
+curl http://localhost:3000/api/voice/tts/status
 ```
 
 Deploy on Render:

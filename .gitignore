@@ -1,7 +1,6 @@
 # Build outputs
 /target/
 **/*.rs.bk
-Cargo.lock
 
 # Python environments & caches
 .venv/
