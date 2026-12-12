@@ -39,6 +39,6 @@ ENV PIPER_TAMIL_VOICE=ta_IN-HemaLatha-medium
 
 USER appuser
 EXPOSE 3000
-HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 CMD-SHELL curl -fsS "http://127.0.0.1:${PORT:-3000}/api/health" >/dev/null || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 CMD curl -fsS "http://127.0.0.1:${PORT}/api/health" >/dev/null || exit 1
 
 CMD ["./thirukkural-web"]
