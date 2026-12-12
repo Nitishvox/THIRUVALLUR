@@ -48,10 +48,14 @@
   const chatInput = document.getElementById("chat-input");
   const chatSendBtn = document.getElementById("chat-send-btn");
   const clearChatBtn = document.getElementById("clear-chat-btn");
+  const chatLangSelect = document.getElementById("chat-lang-select");
+  const chatAutoSpeak = document.getElementById("chat-auto-speak");
+  const chatMicBtn = document.getElementById("chat-mic-btn");
   const promptChips = document.querySelectorAll("#chat-prompts .prompt-chip");
 
   /* Live Well-being Voice Agent elements */
   const wbLangSelect = document.getElementById("wb-lang-select");
+  const wbVoiceBadge = document.getElementById("wb-voice-badge");
   const wbAutoLoop = document.getElementById("wb-auto-loop");
   const voiceOrbContainer = document.getElementById("voice-orb-container");
   const wbLiveSessionBtn = document.getElementById("wb-live-session-btn");
@@ -114,15 +118,51 @@
   }
   updateFavCount();
 
-  /* Dark / Light Theme Toggle */
+  /* Dark / Light Theme Toggle (honours OS preference + persists choice) */
+  const THEME_STORAGE_KEY = "thirukkural_theme_v1";
+  function getEffectiveTheme() {
+    const explicit = document.documentElement.dataset.theme;
+    if (explicit === "dark" || explicit === "light") {
+      return explicit;
+    }
+    return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
+      ? "dark"
+      : "light";
+  }
+  function syncThemeButton() {
+    const current = getEffectiveTheme();
+    themeBtn.textContent = current === "dark" ? "☀ Light" : "☾ Dark";
+  }
+  (function initTheme() {
+    try {
+      const saved = localStorage.getItem(THEME_STORAGE_KEY);
+      if (saved === "dark" || saved === "light") {
+        document.documentElement.dataset.theme = saved;
+      }
+    } catch (_) {
+      // ignore storage errors
+    }
+    syncThemeButton();
+  })();
+
   themeBtn.addEventListener("click", function () {
-    const root = document.documentElement;
-    const nextTheme = root.dataset.theme === "dark" ? "light" : "dark";
-    root.dataset.theme = nextTheme;
-    themeBtn.textContent = nextTheme === "dark" ? "☀ Light" : "☾ Dark";
+    const nextTheme = getEffectiveTheme() === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = nextTheme;
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
+    } catch (_) {
+      // ignore
+    }
+    syncThemeButton();
   });
 
   function setActiveView(view) {
+    if (view !== "wellbeing" && typeof liveSessionActive !== "undefined" && liveSessionActive) {
+      stopLiveSession();
+    }
+    if (view !== "chat" && typeof stopChatMic === "function") {
+      stopChatMic();
+    }
     const views = {
       home: [viewHome, navHome],
       wellbeing: [viewWellbeing, navWellbeing],
@@ -165,25 +205,6 @@
     while (resultsList.firstChild) {
       resultsList.removeChild(resultsList.firstChild);
     }
-  }
-
-  function speakTamilText(text) {
-    try {
-      if (!("speechSynthesis" in window)) {
-        return;
-      }
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = "ta-IN";
-      u.rate = 0.92;
-      window.speechSynthesis.cancel();
-      window.speechSynthesis.speak(u);
-    } catch (_) {
-      // Ignore browser TTS availability errors
-    }
-  }
-
-  function speakTamilKural(kural) {
-    speakTamilText(kural.tamil_line_1 + " " + kural.tamil_line_2);
   }
 
   function toggleFavorite(kuralId) {
@@ -290,16 +311,66 @@
 
     const controls = document.createElement("div");
     controls.className = "controls";
+
+    // Read the couplet with the same play/pause engine as a reply, using the good server voice.
+    const kuralSpeech = {
+      lang: "ta-IN",
+      ta: kural.tamil_line_1 + " " + kural.tamil_line_2,
+      en: "Kural " + kural.id + ". " + kural.english_text,
+    };
+    const readText = function () {
+      return kuralSpeech.lang.indexOf("en") === 0 ? kuralSpeech.en : kuralSpeech.ta;
+    };
+
     const playBtn = document.createElement("button");
     playBtn.type = "button";
-    playBtn.className = "play-btn";
-    playBtn.title = "Read aloud (Tamil browser TTS)";
-    playBtn.setAttribute("aria-label", "Read Kural " + kural.id + " aloud");
-    playBtn.textContent = "▶";
+    playBtn.className = "play-btn card-audio-btn";
+    playBtn.setAttribute("data-state", "idle");
+    playBtn.setAttribute("data-speech-name", "Kural " + kural.id);
+    playBtn.setAttribute("aria-label", "Play Kural " + kural.id + " aloud");
+    playBtn.title = "Play";
+    playBtn.innerHTML =
+      '<svg class="play-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
+      '<path d="M8 5.2c0-.8.9-1.3 1.6-.9l9.2 6.1c.6.4.6 1.4 0 1.8l-9.2 6.1c-.7.4-1.6-.1-1.6-.9z"/>' +
+      "</svg>" +
+      '<svg class="pause-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
+      '<rect x="7" y="5" width="3.6" height="14" rx="1.3"/>' +
+      '<rect x="13.4" y="5" width="3.6" height="14" rx="1.3"/>' +
+      "</svg>" +
+      '<span class="loading-icon" aria-hidden="true"></span>';
+
+    speechButtonSeq += 1;
+    const kuralKey = "kural-" + kural.id + "-" + speechButtonSeq;
+    speechButtons.set(kuralKey, playBtn);
+    updateSpeechButton(playBtn, "idle");
+
     playBtn.addEventListener("click", function () {
-      speakTamilKural(kural);
+      toggleKuralSpeech(kuralKey, readText(), kuralSpeech.lang);
     });
     controls.appendChild(playBtn);
+
+    // Let the same couplet be heard in English instead, without leaving the card.
+    const langBtn = document.createElement("button");
+    langBtn.type = "button";
+    langBtn.className = "card-lang-btn";
+    const labelCardLang = function () {
+      const speakingEn = kuralSpeech.lang.indexOf("en") === 0;
+      langBtn.textContent = speakingEn ? "தமிழ்" : "English";
+      const title = speakingEn ? "Hear this Kural in Tamil" : "Hear this Kural in English";
+      langBtn.title = title;
+      langBtn.setAttribute("aria-label", title);
+    };
+    labelCardLang();
+    langBtn.addEventListener("click", function () {
+      const goingEn = kuralSpeech.lang.indexOf("en") !== 0;
+      kuralSpeech.lang = goingEn ? "en-IN" : "ta-IN";
+      labelCardLang();
+      if (kuralKey === speechOwnerKey) {
+        stopSpeaking();
+      }
+      toggleKuralSpeech(kuralKey, readText(), kuralSpeech.lang);
+    });
+    controls.appendChild(langBtn);
 
     const seerBtn = document.createElement("button");
     seerBtn.type = "button";
@@ -700,8 +771,61 @@
     flushList();
   }
 
+  function createReplyPlayButton(speechName) {
+    const playBtn = document.createElement("button");
+    playBtn.type = "button";
+    playBtn.className = "reply-play-btn";
+    playBtn.setAttribute("data-state", "idle");
+    playBtn.setAttribute("data-speech-name", speechName || "spoken reply");
+    playBtn.setAttribute("aria-label", "Play " + (speechName || "spoken reply"));
+    playBtn.title = "Play";
+    playBtn.innerHTML =
+      '<svg class="play-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
+      '<path d="M8 5.2c0-.8.9-1.3 1.6-.9l9.2 6.1c.6.4.6 1.4 0 1.8l-9.2 6.1c-.7.4-1.6-.1-1.6-.9z"/>' +
+      "</svg>" +
+      '<svg class="pause-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">' +
+      '<rect x="7" y="5" width="3.6" height="14" rx="1.3"/>' +
+      '<rect x="13.4" y="5" width="3.6" height="14" rx="1.3"/>' +
+      "</svg>" +
+      '<span class="loading-icon" aria-hidden="true"></span>';
+    return playBtn;
+  }
+
+  function appendAgentTraceRow(container, steps, modelName) {
+    const cleanSteps = Array.isArray(steps) ? steps.filter(Boolean) : [];
+    if (!cleanSteps.length && !modelName) {
+      return;
+    }
+    const row = document.createElement("div");
+    row.className = "agent-trace-row";
+    if (modelName) {
+      const mPill = document.createElement("span");
+      mPill.className = "agent-step-pill";
+      mPill.textContent = modelName === "local-open-corpus" ? "Corpus Engine" : modelName;
+      row.appendChild(mPill);
+    }
+    cleanSteps.slice(0, 4).forEach(function (step) {
+      const pill = document.createElement("span");
+      pill.className = "agent-step-pill";
+      pill.textContent = "⚙ " + step;
+      row.appendChild(pill);
+    });
+    container.appendChild(row);
+  }
+
+  function detectPreferredLangForText(text, selectorVal) {
+    if (selectorVal === "ta") {
+      return "ta-IN";
+    }
+    if (selectorVal === "en") {
+      return "en-IN";
+    }
+    return /[\u0B80-\u0BFF]/.test(String(text || "")) ? "ta-IN" : "en-IN";
+  }
+
   /* ChatGPT-style Chatbot Helpers */
-  function appendChatMessage(role, text, kurals, isError) {
+  function appendChatMessage(role, text, kurals, isError, meta) {
+    const opts = meta || {};
     const bubble = document.createElement("div");
     bubble.className =
       "chat-msg " +
@@ -738,10 +862,54 @@
       const p = document.createElement("p");
       p.textContent = String(text || "");
       textWrap.appendChild(p);
+      bubble.appendChild(textWrap);
     } else {
       renderFormattedReply(textWrap, text);
+      const canSpeak = !isError && text && text !== "Thinking…";
+      if (canSpeak) {
+        const speakRow = document.createElement("div");
+        speakRow.className = "chat-speak-row";
+        const playBtn = createReplyPlayButton("chat reply");
+        speechButtonSeq += 1;
+        const speechKey = "chat-" + speechButtonSeq;
+        speechButtons.set(speechKey, playBtn);
+        updateSpeechButton(playBtn, "idle");
+
+        const chatLang = detectPreferredLangForText(
+          text,
+          chatLangSelect ? chatLangSelect.value : "bi"
+        );
+        playBtn.addEventListener("click", function () {
+          toggleKuralSpeech(speechKey, text, chatLang);
+        });
+        speakRow.appendChild(playBtn);
+        speakRow.appendChild(textWrap);
+        bubble.appendChild(speakRow);
+        bubble.__speechKey = speechKey;
+        bubble.__speechLang = chatLang;
+        bubble.__speechText = text;
+
+        const footer = document.createElement("div");
+        footer.className = "chat-msg-footer";
+        appendAgentTraceRow(footer, opts.agentSteps, opts.model);
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "card-action-btn";
+        copyBtn.textContent = "Copy";
+        copyBtn.addEventListener("click", function () {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(String(text || "")).then(function () {
+              copyBtn.textContent = "Copied ✓";
+              setTimeout(function () { copyBtn.textContent = "Copy"; }, 1400);
+            });
+          }
+        });
+        footer.appendChild(copyBtn);
+        bubble.appendChild(footer);
+      } else {
+        bubble.appendChild(textWrap);
+      }
     }
-    bubble.appendChild(textWrap);
 
     chatMessages.appendChild(bubble);
     chatMessages.scrollTop = chatMessages.scrollHeight;
@@ -755,12 +923,12 @@
     chatHistory = [];
     appendChatMessage(
       "assistant",
-      "Vanakkam! Say hi or ask any question about life, leadership, friendship, virtue, or a specific Kural number (1–1330). When a topic matches Thirukkural teachings, I will present the palm-leaf Kural cards and explain how they apply.",
+      "Vanakkam! 👋 I am here to talk with you.\n\nTap any proper prompt above, or type / speak a full sentence — in Tamil or English.\n\n• Talk normally (hello, stress, anger, sleep) → proper conversation, no Kural.\n• Ask by name or number (\"Give me a Kural on anger\", \"What is Kural 1?\", \"குறள் 305 என்ன?\") → you get that Kural with a simple explanation.\n\nYou can also say: \"Hello, how are you?\" or \"வணக்கம்! நீங்கள் எப்படி உள்ளீர்கள்?\"",
       []
     );
   }
 
-  async function sendChatMessage(rawMessage) {
+  async function sendChatMessage(rawMessage, fromMic) {
     const message = rawMessage.trim();
     if (!message) {
       return;
@@ -776,33 +944,198 @@
       "Thinking…",
       []
     );
+    const pendingTextWrap = pendingBubble.querySelector(".chat-reply-text");
+    let accumulatedReply = "";
+
+    function finalizeChatReply(replyText, kuralsList, metaObj) {
+      if (pendingBubble.parentNode === chatMessages) {
+        chatMessages.removeChild(pendingBubble);
+      }
+      const bubble = appendChatMessage("assistant", replyText, kuralsList || [], false, metaObj);
+      chatHistory.push({ role: "user", content: message });
+      chatHistory.push({ role: "assistant", content: replyText });
+      if (chatHistory.length > 12) {
+        chatHistory = chatHistory.slice(-12);
+      }
+      if ((fromMic || (chatAutoSpeak && chatAutoSpeak.checked)) && bubble && bubble.__speechKey) {
+        unlockReplyAudio();
+        speakAgentReply(bubble.__speechText, bubble.__speechLang, function () {}, bubble.__speechKey);
+      }
+    }
 
     try {
-      const data = await fetchJson("/api/chat", {
+      const resp = await fetch("/api/chat/stream", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
         body: JSON.stringify({
           message: message,
           history: chatHistory,
         }),
       });
-
-      chatMessages.removeChild(pendingBubble);
-      appendChatMessage("assistant", data.reply, data.kurals || []);
-
-      chatHistory.push({ role: "user", content: message });
-      chatHistory.push({ role: "assistant", content: data.reply });
-      if (chatHistory.length > 12) {
-        chatHistory = chatHistory.slice(-12);
+      if (!resp.ok || !resp.body) {
+        // Fallback to non-streaming endpoint
+        const data = await fetchJson("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message: message, history: chatHistory }),
+        });
+        finalizeChatReply(data.reply, data.kurals || [], {
+          model: data.model,
+          agentSteps: data.agent_steps,
+        });
+        return;
       }
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let buffer = "";
+      let finalData = null;
+      let streamError = null;
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) {
+          break;
+        }
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split("\n\n");
+        buffer = parts.pop() || "";
+        for (const part of parts) {
+          const lines = part.split("\n");
+          for (const line of lines) {
+            const trimmedLine = line.trim();
+            if (!trimmedLine.startsWith("data:")) {
+              continue;
+            }
+            const payloadText = trimmedLine.slice(5).trim();
+            if (!payloadText) {
+              continue;
+            }
+            let evt = null;
+            try {
+              evt = JSON.parse(payloadText);
+            } catch (_) {
+              continue;
+            }
+            if (evt.error) {
+              streamError = evt.error;
+              continue;
+            }
+            if (evt.delta) {
+              accumulatedReply += evt.delta;
+              if (pendingTextWrap) {
+                pendingTextWrap.textContent = accumulatedReply;
+              }
+            }
+            if (evt.done) {
+              finalData = evt;
+            }
+          }
+        }
+      }
+
+      if (streamError) {
+        throw new Error(streamError);
+      }
+
+      const finalReply = (finalData && finalData.reply) ? finalData.reply : accumulatedReply;
+      const finalKurals = (finalData && Array.isArray(finalData.kurals)) ? finalData.kurals : [];
+      finalizeChatReply(finalReply, finalKurals, {
+        model: finalData && finalData.model,
+        agentSteps: finalData && finalData.agent_steps,
+      });
     } catch (err) {
-      chatMessages.removeChild(pendingBubble);
+      try {
+        chatMessages.removeChild(pendingBubble);
+      } catch (_) {
+        // ignore
+      }
       appendChatMessage("assistant", "Error: " + err.message, [], true);
     } finally {
       chatInput.disabled = false;
       chatSendBtn.disabled = false;
       chatInput.focus();
     }
+  }
+
+  let chatMicRec = null;
+  function stopChatMic() {
+    if (!chatMicRec) {
+      return;
+    }
+    const r = chatMicRec;
+    chatMicRec = null;
+    if (chatMicBtn) {
+      chatMicBtn.classList.remove("is-recording");
+      chatMicBtn.textContent = "🎙";
+    }
+    try {
+      r.onresult = null;
+      r.onerror = null;
+      r.onend = null;
+      r.abort();
+    } catch (_) {
+      // ignore
+    }
+  }
+
+  if (chatMicBtn) {
+    chatMicBtn.addEventListener("click", function () {
+      if (chatMicRec) {
+        stopChatMic();
+        return;
+      }
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRec) {
+        appendChatMessage(
+          "assistant",
+          "Browser voice input is unavailable here. Try Chrome/Edge or type your question below.",
+          [],
+          true
+        );
+        return;
+      }
+      unlockReplyAudio();
+      stopSpeaking();
+      const rec = new SpeechRec();
+      chatMicRec = rec;
+      const sel = chatLangSelect ? chatLangSelect.value : "bi";
+      rec.lang = sel === "en" ? "en-IN" : "ta-IN";
+      rec.interimResults = true;
+      rec.continuous = false;
+      chatMicBtn.classList.add("is-recording");
+      chatMicBtn.textContent = "⏹";
+      let finalStr = "";
+      let interimStr = "";
+
+      rec.onresult = function (event) {
+        interimStr = "";
+        for (let i = event.resultIndex || 0; i < event.results.length; i++) {
+          const t = (event.results[i][0] && event.results[i][0].transcript) || "";
+          if (event.results[i].isFinal) {
+            finalStr = (finalStr + " " + t).trim();
+          } else {
+            interimStr = (interimStr + " " + t).trim();
+          }
+        }
+        chatInput.value = (finalStr + " " + interimStr).trim();
+      };
+      rec.onerror = function () {
+        stopChatMic();
+      };
+      rec.onend = function () {
+        const spoken = (finalStr || interimStr || chatInput.value || "").trim();
+        stopChatMic();
+        if (spoken) {
+          sendChatMessage(spoken, true);
+        }
+      };
+      try {
+        rec.start();
+      } catch (_) {
+        stopChatMic();
+      }
+    });
   }
 
   navHome.addEventListener("click", function () {
@@ -909,6 +1242,38 @@
   /* ---------- Live Conversational Voice Agent (Tamil/English + LLM) ---------- */
   let liveSessionActive = false;
   let speechRec = null;
+  let turnInFlight = false;
+  let listenRetryTimer = null;
+  let listenRetryCount = 0;
+  let voicesCache = [];
+
+  let speechActive = false;
+  let speechRunToken = 0;
+  let speechQueue = [];
+  let speechQueueIndex = 0;
+  let speechQueueLang = "ta-IN";
+  let speechQueueVoice = null;
+
+  // Play/pause support: one reply owns the audio at a time, and its button mirrors that state.
+  let speechPaused = false;
+  let speechOwnerKey = null;
+  let speechUsesBrowserVoice = false;
+  let speechButtonSeq = 0;
+  const speechButtons = new Map();
+
+  const FEMALE_VOICE_HINTS = /(female|woman|zira|heera|swara|kalpana|priya|jaya|rasa|hemalatha|neerja|veena|samantha|susan|karen|moira|tessa|google\s+(tamil|hindi|english))/i;
+  const MALE_VOICE_HINTS = /(\bmale\b|\bman\b|ravi|valluvar|hemant|rishi|david|mark|george|daniel|alex|fred|thomas)/i;
+
+  function voiceGenderScore(name) {
+    const label = String(name || "");
+    if (FEMALE_VOICE_HINTS.test(label)) {
+      return 5;
+    }
+    if (MALE_VOICE_HINTS.test(label)) {
+      return -5;
+    }
+    return 0;
+  }
 
   function setOrbState(stateName) {
     if (voiceOrbContainer) {
@@ -916,7 +1281,151 @@
     }
   }
 
+  function refreshVoices() {
+    if (!("speechSynthesis" in window)) {
+      return;
+    }
+    try {
+      const list = window.speechSynthesis.getVoices() || [];
+      if (list.length) {
+        voicesCache = list;
+      }
+    } catch (_) {
+      // ignore
+    }
+  }
+
+  refreshVoices();
+  if ("speechSynthesis" in window) {
+    try {
+      if (typeof window.speechSynthesis.addEventListener === "function") {
+        window.speechSynthesis.addEventListener("voiceschanged", refreshVoices);
+      } else {
+        window.speechSynthesis.onvoiceschanged = refreshVoices;
+      }
+    } catch (_) {
+      // ignore
+    }
+  }
+
+  function pickBestVoice(langTag) {
+    refreshVoices();
+    const want = String(langTag || "ta-IN").replace("_", "-").toLowerCase();
+    const base = want.split("-")[0];
+    let best = null;
+    let bestScore = -1;
+
+    voicesCache.forEach(function (voice) {
+      const vlang = String(voice.lang || "").replace("_", "-").toLowerCase();
+      let score = 0;
+      if (vlang === want) {
+        score += 7;
+      } else if (vlang.indexOf(base + "-") === 0) {
+        score += 5;
+      } else if (base !== "ta" && vlang.indexOf("en") === 0) {
+        score += 2;
+      } else {
+        return;
+      }
+      score += voiceGenderScore(voice.name);
+      if (voice.localService) {
+        score += 1;
+      }
+      if (score > bestScore) {
+        best = voice;
+        bestScore = score;
+      }
+    });
+
+    if (base === "ta") {
+      const tamilVoice = voicesCache.find(function (voice) {
+        return String(voice.lang || "").toLowerCase().indexOf("ta") === 0;
+      });
+      if (!tamilVoice) {
+        // No Tamil browser voice: let the free server voice (Piper female) speak.
+        return null;
+      }
+      if (best && voiceGenderScore(best.name) < 0) {
+        // A male browser voice would break the warm female companion feel.
+        return null;
+      }
+    }
+    return best || null;
+  }
+
+  function splitForSpeech(text, maxLen) {
+    const clean = String(text || "")
+      .replace(/```[\s\S]*?```/g, " ")
+      .replace(/[*#_`>|]/g, " ")
+      .replace(/[\u2600-\u27BF\uD83C-\uDBFF\uDC00-\uDFFF]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!clean) {
+      return [];
+    }
+    const limit = maxLen || 200;
+    const sentences = clean.match(/[^.!?।]+[.!?।]*/g) || [clean];
+    const chunks = [];
+    let buffer = "";
+
+    sentences.forEach(function (rawSentence) {
+      const sentence = rawSentence.trim();
+      if (!sentence) {
+        return;
+      }
+      if ((buffer + " " + sentence).trim().length <= limit) {
+        buffer = (buffer + " " + sentence).trim();
+        return;
+      }
+      if (buffer) {
+        chunks.push(buffer);
+      }
+      if (sentence.length <= limit) {
+        buffer = sentence;
+        return;
+      }
+      let rest = sentence;
+      while (rest.length > limit) {
+        let cut = rest.lastIndexOf(" ", limit);
+        if (cut < Math.floor(limit * 0.55)) {
+          cut = limit;
+        }
+        chunks.push(rest.slice(0, cut).trim());
+        rest = rest.slice(cut).trim();
+      }
+      buffer = rest;
+    });
+
+    if (buffer) {
+      chunks.push(buffer);
+    }
+    return chunks.filter(Boolean);
+  }
+
+  let speechWatchdogTimer = null;
+  let speechKeepaliveTimer = null;
+
+  function clearBrowserSpeechTimers() {
+    if (speechWatchdogTimer) {
+      clearTimeout(speechWatchdogTimer);
+      speechWatchdogTimer = null;
+    }
+    if (speechKeepaliveTimer) {
+      clearInterval(speechKeepaliveTimer);
+      speechKeepaliveTimer = null;
+    }
+  }
+
   function stopSpeaking() {
+    speechRunToken += 1;
+    speechActive = false;
+    speechPaused = false;
+    speechUsesBrowserVoice = false;
+    speechOwnerKey = null;
+    speechQueue = [];
+    speechQueueIndex = 0;
+    speechQueueVoice = null;
+    clearBrowserSpeechTimers();
     try {
       if ("speechSynthesis" in window) {
         window.speechSynthesis.cancel();
@@ -924,48 +1433,745 @@
     } catch (_) {
       // ignore
     }
-    if (!liveSessionActive) {
-      setOrbState("idle");
-    }
+    stopServerSpeech();
+    setOrbState("idle");
+    syncSpeechButtons();
   }
 
-  function speakAgentReply(text, langCode, onDone) {
-    if (!("speechSynthesis" in window) || !text) {
-      setOrbState("idle");
-      if (typeof onDone === "function") {
-        onDone();
+  /* ---------- Play / pause for a spoken reply ---------- */
+
+  function updateSpeechButton(button, state) {
+    if (!button) {
+      return;
+    }
+    button.setAttribute("data-state", state);
+    button.setAttribute("aria-pressed", state === "playing" ? "true" : "false");
+    const label = state === "playing"
+      ? "Pause"
+      : (state === "paused" ? "Resume" : (state === "loading" ? "Preparing voice" : "Play"));
+    const name = button.getAttribute("data-speech-name") || "spoken reply";
+    button.setAttribute("aria-label", label + " " + name);
+    button.title = label;
+  }
+
+  function audioElementPlaying() {
+    return Boolean(
+      replyAudioLoaded && replyAudioEl && !replyAudioEl.paused && !replyAudioEl.ended
+    );
+  }
+
+  function syncSpeechButtons() {
+    speechButtons.forEach(function (button, key) {
+      if (button && button.isConnected === false) {
+        speechButtons.delete(key);
+        return;
       }
+      let state = "idle";
+      if (key === speechOwnerKey) {
+        if (speechPaused) {
+          state = "paused";
+        } else if (audioElementPlaying()) {
+          state = "playing";
+        } else if (speechActive) {
+          state = speechUsesBrowserVoice ? "playing" : "loading";
+        }
+      }
+      updateSpeechButton(button, state);
+    });
+  }
+
+  function pauseSpeech() {
+    if (!speechOwnerKey || speechPaused) {
+      return false;
+    }
+    if (audioElementPlaying()) {
+      try {
+        replyAudioEl.pause();
+      } catch (_) {
+        return false;
+      }
+      speechPaused = true;
+      syncSpeechButtons();
+      wbVoiceStatus.textContent = "⏸ Paused. Tap play to continue. / இடைநிறுத்தப்பட்டது.";
+      return true;
+    }
+    if (speechSession && speechActive && !speechUsesBrowserVoice) {
+      speechPaused = true;
+      syncSpeechButtons();
+      wbVoiceStatus.textContent = "⏸ Paused. Tap play to continue. / இடைநிறுத்தப்பட்டது.";
+      return true;
+    }
+    if (speechActive && speechUsesBrowserVoice && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.pause();
+      } catch (_) {
+        return false;
+      }
+      speechPaused = true;
+      clearBrowserSpeechTimers();
+      syncSpeechButtons();
+      wbVoiceStatus.textContent = "⏸ Paused. Tap play to continue. / இடைநிறுத்தப்பட்டது.";
+      setTimeout(function () {
+        if (!speechPaused || !speechOwnerKey) {
+          return;
+        }
+        let actuallyPaused = false;
+        try {
+          actuallyPaused = Boolean(window.speechSynthesis.paused);
+        } catch (_) {
+          // treat as unsupported
+        }
+        if (!actuallyPaused && speechActive) {
+          stopSpeaking();
+          wbVoiceStatus.textContent = "⏸ Stopped. Tap play to hear the reply again.";
+        }
+      }, 260);
+      return true;
+    }
+    return false;
+  }
+
+  function resumeSpeech() {
+    if (!speechOwnerKey || !speechPaused) {
+      return false;
+    }
+    if (speechSession && !speechUsesBrowserVoice && !replyAudioLoaded) {
+      speechPaused = false;
+      syncSpeechButtons();
+      wbVoiceStatus.textContent = "🔊 Preparing the Tamil voice…";
+      return true;
+    }
+    if (speechSession && !speechUsesBrowserVoice && replyAudioLoaded && replyAudioEl) {
+      const played = replyAudioEl.play();
+      if (played && typeof played.catch === "function") {
+        played.catch(function () {
+          speechPaused = true;
+          syncSpeechButtons();
+          wbVoiceStatus.textContent = "Tap ▶ on the reply once more to hear the Tamil voice.";
+        });
+      }
+      speechPaused = false;
+      syncSpeechButtons();
+      wbVoiceStatus.textContent = "🔊 Female Tamil voice…";
+      return true;
+    }
+    if (speechUsesBrowserVoice && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.resume();
+      } catch (_) {
+        return false;
+      }
+      speechPaused = false;
+      syncSpeechButtons();
+      wbVoiceStatus.textContent = "🔊 Speaking response…";
+      return true;
+    }
+    return false;
+  }
+
+  function toggleKuralSpeech(key, text, langCode) {
+    const content = String(text || "").trim();
+    if (!content) {
+      return;
+    }
+    if (liveSessionActive) {
+      clearListenRetry();
+      abortRecognition();
+    }
+    unlockReplyAudio();
+    if (key === speechOwnerKey) {
+      if (speechPaused) {
+        if (resumeSpeech()) {
+          return;
+        }
+      } else if (pauseSpeech()) {
+        return;
+      }
+    }
+    speakAgentReply(content, langCode, function () {}, key);
+  }
+
+  function toggleReplySpeech(key, text, langCode) {
+    const content = String(text || "").trim();
+    if (!content) {
+      return;
+    }
+    if (liveSessionActive) {
+      clearListenRetry();
+      abortRecognition();
+    }
+    unlockReplyAudio();
+    if (key === speechOwnerKey) {
+      if (speechPaused) {
+        if (resumeSpeech()) {
+          return;
+        }
+      } else if (pauseSpeech()) {
+        return;
+      }
+    }
+    speakAgentReply(content, langCode, function () {
+      if (liveSessionActive && wbAutoLoop.checked) {
+        listenRetryCount = 0;
+        startBrowserSpeechTurn();
+      }
+    }, key);
+  }
+
+  /* ---------- Bilingual Speech Engine (Piper Tamil Female + EN Female) ---------- */
+  const SPEECH_CHUNK_CHARS = 260;
+
+  let replyAudioEl = null;
+  let replyAudioLoaded = false;
+  let serverCapabilities = {
+    voice_tts: false,
+    voice_transcribe: false,
+    chat_stream: false,
+    chat: true,
+    features: [],
+  };
+  let serverTtsAvailable = false;
+  let speechSession = null;
+  const ttsCache = new Map();
+
+  const SILENT_WAV =
+    "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
+
+  function unlockReplyAudio() {
+    const audio = getReplyAudioEl();
+    if (!audio || replyAudioLoaded) {
       return;
     }
     try {
-      window.speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = langCode || (wbLangSelect.value === "en" ? "en-IN" : "ta-IN");
-      u.rate = 0.94;
-      setOrbState("speaking");
-      wbVoiceStatus.textContent = "🔊 Speaking response (" + u.lang + ")…";
-      u.onend = function () {
-        setOrbState("idle");
-        if (typeof onDone === "function") {
-          onDone();
-        }
-      };
-      u.onerror = function () {
-        setOrbState("idle");
-        if (typeof onDone === "function") {
-          onDone();
-        }
-      };
-      window.speechSynthesis.speak(u);
-    } catch (_) {
-      setOrbState("idle");
-      if (typeof onDone === "function") {
-        onDone();
+      audio.muted = true;
+      audio.src = SILENT_WAV;
+      const started = audio.play();
+      if (started && typeof started.then === "function") {
+        started.then(function () {
+          if (!speechActive) {
+            audio.pause();
+            audio.currentTime = 0;
+          }
+          audio.muted = false;
+        }).catch(function () {
+          audio.muted = false;
+        });
+      } else {
+        audio.muted = false;
       }
+    } catch (_) {
+      // ignore
     }
   }
 
-  function appendVoiceTurn(role, text, kurals, metaLabel, isError) {
+  function serverTtsFor(langCode) {
+    return String(langCode || "").toLowerCase().indexOf("ta") === 0;
+  }
+
+  function serverSpeechText(text) {
+    return splitForSpeech(text, 900).join(" ");
+  }
+
+  function getReplyAudioEl() {
+    if (replyAudioEl) {
+      return replyAudioEl;
+    }
+    let audio;
+    try {
+      audio = new Audio();
+    } catch (_) {
+      return null;
+    }
+    audio.preload = "auto";
+    audio.setAttribute("playsinline", "");
+    audio.addEventListener("ended", function () {
+      // The silent priming WAV is not a speech segment and must not advance a reply.
+      if (!replyAudioLoaded || !speechSession) {
+        return;
+      }
+      const session = speechSession;
+      if (session.token !== speechRunToken) {
+        return;
+      }
+      playSessionChunk(session.index + 1);
+    });
+    replyAudioEl = audio;
+    return audio;
+  }
+
+  const TA_ONES = [
+    "பூஜ்யம்", "ஒன்று", "இரண்டு", "மூன்று", "நான்கு", "ஐந்து", "ஆறு", "ஏழு", "எட்டு", "ஒன்பது",
+    "பத்து", "பதினொன்று", "பன்னிரண்டு", "பதின்மூன்று", "பதினான்கு", "பதினைந்து",
+    "பதினாறு", "பதினேழு", "பதினெட்டு", "பத்தொன்பது"
+  ];
+  const TA_TENS = {
+    2: ["இருபது", "இருபத்து"], 3: ["முப்பது", "முப்பத்து"], 4: ["நாற்பது", "நாற்பத்து"],
+    5: ["ஐம்பது", "ஐம்பத்து"], 6: ["அறுபது", "அறுபத்து"], 7: ["எழுபது", "எழுபத்து"],
+    8: ["எண்பது", "எண்பத்து"], 9: ["தொண்ணூறு", "தொண்ணூற்று"],
+  };
+  const TA_HUNDREDS = {
+    1: ["நூறு", "நூற்று"], 2: ["இருநூறு", "இருநூற்று"], 3: ["முன்னூறு", "முன்னூற்று"],
+    4: ["நானூறு", "நானூற்று"], 5: ["ஐந்நூறு", "ஐந்நூற்று"], 6: ["அறுநூறு", "அறுநூற்று"],
+    7: ["எழுநூறு", "எழுநூற்று"], 8: ["எண்ணூறு", "எண்ணூற்று"], 9: ["தொள்ளாயிரம்", "தொள்ளாயிரத்து"],
+  };
+  const TA_THOUSANDS = {
+    1: ["ஆயிரம்", "ஆயிரத்து"], 2: ["இரண்டாயிரம்", "இரண்டாயிரத்து"], 3: ["மூவாயிரம்", "மூவாயிரத்து"],
+    4: ["நான்காயிரம்", "நான்காயிரத்து"], 5: ["ஐந்தாயிரம்", "ஐந்தாயிரத்து"], 6: ["ஆறாயிரம்", "ஆறாயிரத்து"],
+    7: ["ஏழாயிரம்", "ஏழாயிரத்து"], 8: ["எட்டாயிரம்", "எட்டாயிரத்து"], 9: ["ஒன்பதாயிரம்", "ஒன்பதாயிரத்து"],
+  };
+
+  function tamilNumberWordsJs(val) {
+    const n = parseInt(val, 10);
+    if (isNaN(n) || n < 0 || n > 9999) {
+      return String(val);
+    }
+    if (n < 20) {
+      return TA_ONES[n];
+    }
+    if (n < 100) {
+      const t = Math.floor(n / 10);
+      const r = n % 10;
+      return r === 0 ? TA_TENS[t][0] : (TA_TENS[t][1] + " " + TA_ONES[r]);
+    }
+    if (n < 1000) {
+      const h = Math.floor(n / 100);
+      const r = n % 100;
+      return r === 0 ? TA_HUNDREDS[h][0] : (TA_HUNDREDS[h][1] + " " + tamilNumberWordsJs(r));
+    }
+    const th = Math.floor(n / 1000);
+    const r = n % 1000;
+    return r === 0 ? TA_THOUSANDS[th][0] : (TA_THOUSANDS[th][1] + " " + tamilNumberWordsJs(r));
+  }
+
+  /* Every character sent to the Tamil Piper voice must be Tamil, or Piper garbles it. */
+  function tamilSpeechGuard(text) {
+    return String(text || "")
+      .replace(/[A-Za-z]+\.?\s*#?\d*/g, " ")
+      .replace(/\d+/g, function (d) { return " " + tamilNumberWordsJs(d) + " "; })
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  /* Split mixed Tamil + English text into per-language segments so Tamil TTS never struggles on English words. */
+  function splitBilingualSpeech(text, primaryLang) {
+    const clean = String(text || "")
+      .replace(/```[\s\S]*?```/g, " ")
+      .replace(/[*#_`>|]/g, " ")
+      .replace(/[\u2600-\u27BF\uD83C-\uDBFF\uDC00-\uDFFF]/g, " ")
+      .replace(/—|–/g, ", ")
+      // Smooth Tanglish hyphenated case suffixes like "office-ல்" or "meeting-க்கு"
+      .replace(/([A-Za-z]+)-([\u0B80-\u0BFF]+)/g, function (_, enWord, taSuffix) {
+        const suffixMap = { "ல்": "இல்", "ல": "ல", "க்கு": "க்கு", "ஆ": "ஆ", "ஓட": "ஓட" };
+        return enWord + " " + (suffixMap[taSuffix] || taSuffix);
+      })
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!clean) {
+      return [];
+    }
+
+    const hasTa = /[\u0B80-\u0BFF]/.test(clean);
+    const hasEn = /[A-Za-z]/.test(clean);
+    const defaultLang = String(primaryLang || "ta-IN").toLowerCase().indexOf("en") === 0 ? "en-IN" : "ta-IN";
+
+    if (hasTa && !hasEn) {
+      return splitForSpeech(clean.replace(/\d+/g, function (d) {
+        return tamilNumberWordsJs(d);
+      }), SPEECH_CHUNK_CHARS).map(function (c) {
+        return { lang: "ta-IN", text: c };
+      });
+    }
+    if (hasEn && !hasTa) {
+      return splitForSpeech(clean, 200).map(function (c) {
+        return { lang: "en-IN", text: c };
+      });
+    }
+
+    const tokenRe = /[\u0B80-\u0BFF][\u0B80-\u0BFF\u200C\u200D]*|[A-Za-z]+(?:'[A-Za-z]+)?|\d+|[^\w\s]+|\s+/g;
+    const rawSegs = [];
+    let curLang = null;
+    let curParts = [];
+
+    function flushSeg() {
+      if (!curLang || !curParts.length) {
+        curLang = null;
+        curParts = [];
+        return;
+      }
+      let segText = curParts.join("").replace(/\s+/g, " ").replace(/^[,;:\-\s]+/, "").trim();
+      if (segText && /[\u0B80-\u0BFFA-Za-z0-9]/.test(segText)) {
+        if (curLang === "ta-IN") {
+          segText = segText.replace(/\d+/g, function (d) {
+            return tamilNumberWordsJs(d);
+          });
+        }
+        rawSegs.push({ lang: curLang, text: segText });
+      }
+      curLang = null;
+      curParts = [];
+    }
+
+    const matches = clean.match(tokenRe) || [clean];
+    for (let i = 0; i < matches.length; i++) {
+      const tok = matches[i];
+      let tokLang = null;
+      if (/^[\u0B80-\u0BFF]/.test(tok)) {
+        tokLang = "ta-IN";
+      } else if (/^[A-Za-z]/.test(tok)) {
+        tokLang = "en-IN";
+      } else if (/^\d+$/.test(tok)) {
+        tokLang = curLang || defaultLang;
+      } else {
+        if (curParts.length) {
+          curParts.push(tok);
+        }
+        continue;
+      }
+      if (!curLang) {
+        curLang = tokLang;
+        curParts.push(tok);
+      } else if (tokLang === curLang) {
+        curParts.push(tok);
+      } else {
+        flushSeg();
+        curLang = tokLang;
+        curParts.push(tok);
+      }
+    }
+    flushSeg();
+
+    const finalChunks = [];
+    rawSegs.forEach(function (seg) {
+      const limit = seg.lang === "ta-IN" ? SPEECH_CHUNK_CHARS : 200;
+      splitForSpeech(seg.text, limit).forEach(function (part) {
+        finalChunks.push({ lang: seg.lang, text: part });
+      });
+    });
+    return finalChunks;
+  }
+
+  /* Download one piece of the Tamil voice; resolves to a playable object URL. */
+  function prefetchTtsAudio(text, langCode) {
+    const lang = langCode || (wbLangSelect.value === "en" ? "en-IN" : "ta-IN");
+    const content = serverTtsFor(lang) ? tamilSpeechGuard(text) : String(text || "").trim();
+    if (!content || !serverTtsFor(lang) || !serverTtsAvailable) {
+      return null;
+    }
+    const key = lang + "|" + content;
+    const existing = ttsCache.get(key);
+    if (existing) {
+      return existing;
+    }
+    const entry = { status: "loading", url: null, engine: "" };
+    entry.promise = fetch("/api/voice/tts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "audio/wav" },
+      body: JSON.stringify({ text: content, engine: "auto" }),
+    })
+      .then(function (resp) {
+        if (!resp.ok) {
+          throw new Error("TTS HTTP " + resp.status);
+        }
+        entry.engine = (resp.headers && resp.headers.get("X-TTS-Engine")) || "Tamil female voice";
+        return resp.blob();
+      })
+      .then(function (blob) {
+        if (!blob || !blob.size) {
+          throw new Error("Empty TTS audio");
+        }
+        entry.url = URL.createObjectURL(blob);
+        entry.status = "ready";
+        return entry.url;
+      })
+      .catch(function (err) {
+        entry.status = "error";
+        entry.error = err;
+        if (String((err && err.message) || "").indexOf("TTS HTTP") === 0) {
+          serverTtsAvailable = false;
+          window.setTimeout(function () {
+            serverTtsAvailable = !!(serverCapabilities && serverCapabilities.voice_tts);
+          }, 20000);
+        }
+        throw err;
+      });
+    entry.promise.catch(function () {});
+    ttsCache.set(key, entry);
+    return entry;
+  }
+
+  function stopServerSpeech() {
+    speechSession = null;
+    if (!replyAudioEl) {
+      return;
+    }
+    try {
+      replyAudioEl.pause();
+    } catch (_) {
+      // ignore
+    }
+  }
+
+  function abandonServerSpeech() {
+    speechSession = null;
+    speechActive = false;
+    speechPaused = false;
+    speechUsesBrowserVoice = false;
+    clearBrowserSpeechTimers();
+    setOrbState("idle");
+    syncSpeechButtons();
+  }
+
+  function finishServerSpeech() {
+    const session = speechSession;
+    abandonServerSpeech();
+    if (session && typeof session.finish === "function") {
+      session.finish();
+    }
+  }
+
+  function speakSegmentWithBrowser(segText, langTag, sessionToken, onSegmentDone) {
+    if (!("speechSynthesis" in window)) {
+      onSegmentDone();
+      return;
+    }
+    const voice = pickBestVoice(langTag);
+    try {
+      window.speechSynthesis.cancel();
+      if (typeof window.speechSynthesis.resume === "function") {
+        window.speechSynthesis.resume();
+      }
+    } catch (_) {
+      // ignore
+    }
+
+    speechUsesBrowserVoice = true;
+    speechActive = true;
+    speechPaused = false;
+    setOrbState("speaking");
+    syncSpeechButtons();
+    wbVoiceStatus.textContent = voice
+      ? "🔊 Speaking (" + langTag + ") · " + voice.name
+      : "🔊 Speaking (" + langTag + ")…";
+
+    const utterance = new SpeechSynthesisUtterance(segText);
+    utterance.lang = langTag;
+    if (voice) {
+      utterance.voice = voice;
+    }
+    utterance.rate = langTag.indexOf("ta") === 0 ? 0.98 : 1.0;
+    utterance.pitch = 1.04;
+    utterance.volume = 1;
+
+    let doneCalled = false;
+    function finishSeg() {
+      if (doneCalled) {
+        return;
+      }
+      doneCalled = true;
+      clearBrowserSpeechTimers();
+      if (sessionToken === speechRunToken) {
+        onSegmentDone();
+      }
+    }
+
+    utterance.onend = finishSeg;
+    utterance.onerror = function (event) {
+      const code = event && event.error ? event.error : "";
+      if (code === "canceled" || code === "interrupted") {
+        clearBrowserSpeechTimers();
+        return;
+      }
+      finishSeg();
+    };
+
+    // Chrome/Edge keepalive & anti-hang watchdog so speech never stalls silently.
+    clearBrowserSpeechTimers();
+    speechKeepaliveTimer = setInterval(function () {
+      if (sessionToken !== speechRunToken || speechPaused) {
+        return;
+      }
+      try {
+        if (window.speechSynthesis.speaking && !window.speechSynthesis.paused) {
+          window.speechSynthesis.pause();
+          window.speechSynthesis.resume();
+        }
+      } catch (_) {
+        // ignore
+      }
+    }, 9500);
+    const maxWaitMs = Math.max(8000, segText.length * 140);
+    speechWatchdogTimer = setTimeout(finishSeg, maxWaitMs);
+
+    try {
+      window.speechSynthesis.speak(utterance);
+    } catch (_) {
+      finishSeg();
+    }
+  }
+
+  function playSessionChunk(index) {
+    const session = speechSession;
+    if (!session || session.token !== speechRunToken) {
+      return;
+    }
+    if (index >= session.segments.length) {
+      finishServerSpeech();
+      return;
+    }
+    session.index = index;
+    const seg = session.segments[index];
+
+    // Prefetch upcoming Tamil server WAV segments so bilingual switching is instant.
+    for (let ahead = index + 1; ahead < Math.min(index + 3, session.segments.length); ahead++) {
+      if (session.segments[ahead].lang === "ta-IN" && serverTtsAvailable) {
+        prefetchTtsAudio(session.segments[ahead].text, "ta-IN");
+      }
+    }
+
+    if (seg.lang === "en-IN" || !serverTtsAvailable) {
+      speakSegmentWithBrowser(seg.text, seg.lang, session.token, function () {
+        playSessionChunk(index + 1);
+      });
+      return;
+    }
+
+    const entry = prefetchTtsAudio(seg.text, "ta-IN");
+    if (!entry) {
+      speakSegmentWithBrowser(seg.text, seg.lang, session.token, function () {
+        playSessionChunk(index + 1);
+      });
+      return;
+    }
+    speechActive = true;
+    speechUsesBrowserVoice = false;
+    syncSpeechButtons();
+
+    const start = function (url) {
+      if (!speechSession || speechSession.token !== speechRunToken) {
+        return;
+      }
+      if (!url) {
+        speakSegmentWithBrowser(seg.text, seg.lang, session.token, function () {
+          playSessionChunk(index + 1);
+        });
+        return;
+      }
+      const audio = getReplyAudioEl();
+      if (!audio) {
+        speakSegmentWithBrowser(seg.text, seg.lang, session.token, function () {
+          playSessionChunk(index + 1);
+        });
+        return;
+      }
+      try {
+        audio.src = url;
+        audio.currentTime = 0;
+      } catch (_) {
+        speakSegmentWithBrowser(seg.text, seg.lang, session.token, function () {
+          playSessionChunk(index + 1);
+        });
+        return;
+      }
+      replyAudioLoaded = true;
+      speechUsesBrowserVoice = false;
+      if (speechPaused) {
+        syncSpeechButtons();
+        wbVoiceStatus.textContent = "⏸ Paused. Tap play to continue. / இடைநிறுத்தப்பட்டது.";
+        return;
+      }
+      speechPaused = false;
+      wbVoiceStatus.textContent = "🔊 Female Tamil voice · " + (entry.engine || "Piper");
+      const started = audio.play();
+      syncSpeechButtons();
+      if (started && typeof started.catch === "function") {
+        started.then(function () {
+          if (speechSession && speechSession.token === session.token && speechPaused) {
+            audio.pause();
+          }
+          syncSpeechButtons();
+        });
+        started.catch(function () {
+          if (!speechSession || speechSession.token !== speechRunToken) {
+            return;
+          }
+          speechActive = false;
+          speechPaused = true;
+          setOrbState("idle");
+          syncSpeechButtons();
+          wbVoiceStatus.textContent =
+            "Tap ▶ on the reply to hear the Tamil voice. / மீண்டும் அழுத்துங்கள்.";
+        });
+      }
+    };
+
+    if (entry.status === "ready" && entry.url) {
+      start(entry.url);
+      return;
+    }
+    wbVoiceStatus.textContent =
+      index === 0 ? "🔊 Preparing the free Tamil female voice…" : "🔊 Continuing the Tamil voice…";
+    entry.promise.then(start).catch(function () {
+      if (!speechSession || speechSession.token !== speechRunToken) {
+        return;
+      }
+      speakSegmentWithBrowser(seg.text, seg.lang, session.token, function () {
+        playSessionChunk(index + 1);
+      });
+    });
+  }
+
+  function speakAgentReply(text, langCode, onDone, ownerKey) {
+    const content = String(text || "").trim();
+    const after = typeof onDone === "function" ? onDone : function () {};
+    const finish = function () {
+      if (!speechActive && !audioElementPlaying()) {
+        setOrbState("idle");
+      }
+      if (ownerKey && ownerKey === speechOwnerKey) {
+        speechOwnerKey = null;
+        speechPaused = false;
+      }
+      syncSpeechButtons();
+      after();
+    };
+    if (!content) {
+      finish();
+      return;
+    }
+    stopSpeaking();
+    speechOwnerKey = ownerKey || null;
+    speechPaused = false;
+    const lang = langCode || (wbLangSelect.value === "en" ? "en-IN" : "ta-IN");
+    const segments = splitBilingualSpeech(content, lang);
+    if (!segments.length) {
+      finish();
+      return;
+    }
+
+    const token = speechRunToken + 1;
+    speechRunToken = token;
+    speechSession = { segments: segments, index: 0, lang: lang, token: token, finish: finish };
+    speechActive = true;
+    speechPaused = false;
+    speechUsesBrowserVoice = segments[0].lang !== "ta-IN" || !serverTtsAvailable;
+    setOrbState("speaking");
+    syncSpeechButtons();
+    playSessionChunk(0);
+  }
+
+  function appendVoiceTurn(
+    role,
+    text,
+    kurals,
+    metaLabel,
+    isError,
+    spokenText,
+    spokenLang,
+    autoSpeak,
+    spokenTracks,
+    agentSteps,
+    bilingualText
+  ) {
     const bubble = document.createElement("div");
     bubble.className =
       "chat-msg " +
@@ -995,20 +2201,98 @@
       const p = document.createElement("p");
       p.textContent = String(text || "");
       textWrap.appendChild(p);
+      bubble.appendChild(textWrap);
     } else {
       renderFormattedReply(textWrap, text);
     }
-    bubble.appendChild(textWrap);
 
-    if (role === "assistant" && !isError && text) {
-      const replayBtn = document.createElement("button");
-      replayBtn.type = "button";
-      replayBtn.className = "card-action-btn";
-      replayBtn.textContent = "🔊 Replay Voice";
-      replayBtn.addEventListener("click", function () {
-        speakAgentReply(text, wbLangSelect.value === "en" ? "en-IN" : "ta-IN");
+    const canSpeak = role === "assistant" && !isError && text && text !== "Thinking…";
+    if (canSpeak) {
+      const speakRow = document.createElement("div");
+      speakRow.className = "chat-speak-row";
+      const playBtn = createReplyPlayButton("spoken reply");
+
+      const speech = {
+        text: spokenText || text,
+        bilingual: bilingualText || spokenText || text,
+        lang: spokenLang || (wbLangSelect.value === "en" ? "en-IN" : "ta-IN"),
+        tracks: spokenTracks && typeof spokenTracks === "object" ? spokenTracks : null,
+      };
+
+      // Honour the selected language track; in Tamil/Bilingual mode preserve English segments
+      // so splitBilingualSpeech routes them cleanly to the English female voice.
+      const currentSpeech = function () {
+        const tracks = speech.tracks;
+        const wantEn = String(speech.lang || "").toLowerCase().indexOf("en") === 0;
+        if (wantEn && tracks && tracks.en) {
+          return tracks.en;
+        }
+        if (!wantEn) {
+          if (speech.bilingual && /[\u0B80-\u0BFF]/.test(speech.bilingual)) {
+            return speech.bilingual;
+          }
+          if (tracks && tracks.ta) {
+            return tracks.ta;
+          }
+        }
+        return speech.text;
+      };
+
+      if (autoSpeak !== false) {
+        const segs = splitBilingualSpeech(currentSpeech(), speech.lang);
+        const firstTa = segs.find(function (s) { return s.lang === "ta-IN"; });
+        if (firstTa) {
+          prefetchTtsAudio(firstTa.text, "ta-IN");
+        }
+      }
+      speechButtonSeq += 1;
+      const speechKey = "reply-" + speechButtonSeq;
+      speechButtons.set(speechKey, playBtn);
+      updateSpeechButton(playBtn, "idle");
+
+      playBtn.addEventListener("click", function () {
+        toggleReplySpeech(speechKey, currentSpeech(), speech.lang);
       });
-      bubble.appendChild(replayBtn);
+
+      speakRow.appendChild(playBtn);
+
+      if (speech.tracks && speech.tracks.ta && speech.tracks.en && speech.tracks.ta !== speech.tracks.en) {
+        const langBtn = document.createElement("button");
+        langBtn.type = "button";
+        langBtn.className = "reply-lang-btn";
+        const labelFor = function (speakingEn) {
+          langBtn.textContent = speakingEn ? "தமிழ்" : "English";
+          const title = speakingEn ? "Hear this reply in Tamil" : "Hear this reply in English";
+          langBtn.title = title;
+          langBtn.setAttribute("aria-label", title);
+        };
+        const startsEn = String(speech.lang || "").toLowerCase().indexOf("en") === 0;
+        labelFor(startsEn);
+        langBtn.addEventListener("click", function () {
+          const goingEn = String(speech.lang || "").toLowerCase().indexOf("en") !== 0;
+          speech.lang = goingEn ? "en-IN" : "ta-IN";
+          labelFor(goingEn);
+          const nextText = currentSpeech();
+          const segs = splitBilingualSpeech(nextText, speech.lang);
+          const firstTa = segs.find(function (s) { return s.lang === "ta-IN"; });
+          if (firstTa) {
+            prefetchTtsAudio(firstTa.text, "ta-IN");
+          }
+          if (speechKey === speechOwnerKey) {
+            stopSpeaking();
+          }
+          toggleReplySpeech(speechKey, nextText, speech.lang);
+        });
+        speakRow.appendChild(langBtn);
+      }
+      speakRow.appendChild(textWrap);
+      bubble.appendChild(speakRow);
+      if (Array.isArray(agentSteps) && agentSteps.length) {
+        appendAgentTraceRow(bubble, agentSteps, null);
+      }
+      bubble.__speechKey = speechKey;
+    } else if (role !== "user") {
+      bubble.appendChild(textWrap);
     }
 
     voiceThread.appendChild(bubble);
@@ -1016,16 +2300,122 @@
     return bubble;
   }
 
+  function clearSpeechCache() {
+    // Detach the element first so revoking URLs cannot interrupt a clip that is still loaded.
+    speechSession = null;
+    if (replyAudioEl) {
+      try {
+        replyAudioEl.pause();
+        replyAudioEl.removeAttribute("src");
+        replyAudioEl.load();
+      } catch (_) {
+        // ignore
+      }
+    }
+    replyAudioLoaded = false;
+    ttsCache.forEach(function (entry) {
+      if (entry.url) {
+        try {
+          URL.revokeObjectURL(entry.url);
+        } catch (_) {
+          // ignore
+        }
+      }
+    });
+    ttsCache.clear();
+    // Do NOT reset serverTtsAvailable here: it is owned by the capability
+    // check (loadServerCapabilities) so the production server can never
+    // silently gain a server voice it does not have.
+  }
+
+  // Browser capability check: ask /api/health BEFORE showing voice/chat buttons.
+  // Anything the current server cannot serve is hidden, not left to break.
+  async function loadServerCapabilities() {
+    try {
+      const resp = await fetch("/api/health", { headers: { Accept: "application/json" } });
+      if (!resp.ok) {
+        throw new Error("Health check failed: " + resp.status);
+      }
+      const data = await resp.json();
+      const features = Array.isArray(data.features) ? data.features : [];
+      const has = function (name) {
+        return features.indexOf(name) !== -1;
+      };
+      serverCapabilities = {
+        voice_tts: has("voice_tts") || has("piper_tts"),
+        voice_transcribe: has("voice_transcribe"),
+        chat_stream: has("chat_stream"),
+        chat: has("chat"),
+        features: features,
+      };
+      serverTtsAvailable = !!(
+        serverCapabilities.voice_tts &&
+        (data.server_tts_available === undefined || data.server_tts_available)
+      );
+      if (wbVoiceBadge) {
+        if (serverTtsAvailable) {
+          wbVoiceBadge.textContent = "🔊 Piper TA + EN Female";
+        } else {
+          wbVoiceBadge.textContent = "🔊 Browser Female Voices";
+        }
+      }
+      // WAV record/upload needs server-side transcription (IndicConformer).
+      // On the Rust production server that feature does not exist, so hide
+      // the buttons instead of letting them fail. The live browser voice
+      // button (wb-live-session-btn) is client-side and always stays.
+      if (!serverCapabilities.voice_transcribe) {
+        if (wbWavRecBtn) {
+          wbWavRecBtn.style.display = "none";
+        }
+        if (wbWavFile) {
+          wbWavFile.style.display = "none";
+          const wavLabel =
+            wbWavFile.labels && wbWavFile.labels[0]
+              ? wbWavFile.labels[0]
+              : document.querySelector('label[for="wb-wav-file"]');
+          if (wavLabel) {
+            wavLabel.style.display = "none";
+          }
+        }
+      }
+    } catch (err) {
+      // Unknown server: safe defaults — browser voice only, no WAV controls.
+      serverTtsAvailable = false;
+      if (wbVoiceBadge) {
+        wbVoiceBadge.textContent = "🔊 Browser Female Voices";
+      }
+      if (wbWavRecBtn) {
+        wbWavRecBtn.style.display = "none";
+      }
+      if (wbWavFile) {
+        wbWavFile.style.display = "none";
+        const wavLabel =
+          wbWavFile.labels && wbWavFile.labels[0]
+            ? wbWavFile.labels[0]
+            : document.querySelector('label[for="wb-wav-file"]');
+        if (wavLabel) {
+          wavLabel.style.display = "none";
+        }
+      }
+    }
+  }
+
   function initVoiceWelcome() {
     while (voiceThread.firstChild) {
       voiceThread.removeChild(voiceThread.firstChild);
     }
+    speechButtons.clear();
+    clearSpeechCache();
     voiceHistory = [];
     appendVoiceTurn(
       "assistant",
-      "வணக்கம்! Vanakkam! I am your live Thirukkural Well-being Voice Agent. Press **Start Live Voice Conversation** (or speak/type below) and I will listen, reflect with our LLM + verified Kurals, and speak back to you.",
+      "வணக்கம்! Vanakkam! I am your live Thirukkural Well-being Voice Agent. Press **Start Live Voice Conversation**, then just speak — I listen again automatically after each answer. Tap the orb any time to interrupt me, or type below.",
       [],
-      "Ready"
+      "Ready",
+      false,
+      null,
+      null,
+      false
     );
   }
 
@@ -1056,15 +2446,20 @@
 
   async function runVoiceAgentTurn(rawText, themeHint) {
     const message = (rawText || "").trim();
-    if (!message) {
+    if (!message || turnInFlight) {
       return;
     }
+    turnInFlight = true;
+    clearListenRetry();
+    abortRecognition();
+    stopSpeaking();
     wbSubmitBtn.disabled = true;
     appendVoiceTurn("user", message, []);
     wellbeingInput.value = "";
     setOrbState("thinking");
-    wbVoiceStatus.textContent = "✨ Thinking with Thirukkural LLM & corpus…";
+    wbVoiceStatus.textContent = "✨ Reflecting with the Thirukkural…";
     const pending = appendVoiceTurn("assistant", "Thinking…", [], "LLM");
+    let failed = false;
 
     try {
       const lang = wbLangSelect.value || "ta";
@@ -1078,14 +2473,30 @@
           mode: themeHint || "wellbeing",
         }),
       });
-      voiceThread.removeChild(pending);
+      if (pending.parentNode === voiceThread) {
+        voiceThread.removeChild(pending);
+      }
       lastWellbeingResult = {
         title_ta: data.theme || "நலவாழ்வு",
         title_en: "Voice Guidance",
         practice_en: data.spoken_reply || data.reply,
         kurals: data.kurals || [],
       };
-      appendVoiceTurn("assistant", data.reply, data.kurals || [], data.model || "local-open-corpus");
+      const bilingualReply = data.spoken_bilingual || data.spoken_reply || data.reply;
+      appendVoiceTurn(
+        "assistant",
+        data.reply,
+        data.kurals || [],
+        data.model || "local-open-corpus",
+        false,
+        data.spoken_reply || data.reply,
+        data.spoken_lang,
+        true,
+        data.spoken_tracks || null,
+        data.agent_steps || null,
+        bilingualReply
+      );
+      const replyBubble = voiceThread.lastElementChild;
 
       voiceHistory.push({ role: "user", content: message });
       voiceHistory.push({ role: "assistant", content: data.reply });
@@ -1093,112 +2504,364 @@
         voiceHistory = voiceHistory.slice(-10);
       }
 
-      const spokenText = data.spoken_reply || data.reply;
+      const spokenText = bilingualReply;
       speakAgentReply(spokenText, data.spoken_lang, function () {
         if (liveSessionActive && wbAutoLoop.checked) {
+          listenRetryCount = 0;
           startBrowserSpeechTurn();
-        } else {
-          wbVoiceStatus.textContent = "Turn complete. Speak or type to continue.";
+          return;
         }
-      });
+        if (liveSessionActive) {
+          wbVoiceStatus.textContent = "Turn complete. Tap the orb to speak again.";
+        } else {
+          wbVoiceStatus.textContent = "Turn complete. Tap Start Live Voice Conversation to talk again.";
+        }
+        setOrbState("idle");
+      }, replyBubble && replyBubble.__speechKey);
     } catch (err) {
-      voiceThread.removeChild(pending);
+      if (pending.parentNode === voiceThread) {
+        voiceThread.removeChild(pending);
+      }
       setOrbState("idle");
       appendVoiceTurn("assistant", "Error: " + err.message, [], "Error", true);
-      wbVoiceStatus.textContent = "Voice turn error: " + err.message;
+      wbVoiceStatus.textContent = "Voice turn error: " + err.message + " — trying to listen again in a moment.";
+      failed = true;
     } finally {
+      turnInFlight = false;
       wbSubmitBtn.disabled = false;
+    }
+    if (failed) {
+      scheduleListenRetry(1800);
     }
   }
 
+  function clearListenRetry() {
+    if (listenRetryTimer) {
+      clearTimeout(listenRetryTimer);
+      listenRetryTimer = null;
+    }
+  }
+
+  function abortRecognition() {
+    if (!speechRec) {
+      return;
+    }
+    const rec = speechRec;
+    speechRec = null;
+    try {
+      rec.onresult = null;
+      rec.onend = null;
+      rec.onerror = null;
+      rec.abort();
+    } catch (_) {
+      // ignore
+    }
+  }
+
+  function scheduleListenRetry(delayHint) {
+    if (!liveSessionActive || !wbAutoLoop.checked || turnInFlight) {
+      setOrbState("idle");
+      return;
+    }
+    listenRetryCount += 1;
+    if (listenRetryCount > 7) {
+      liveSessionActive = false;
+      wbLiveSessionBtn.classList.remove("is-recording");
+      wbLiveSessionBtn.textContent = "🎙 Start Live Voice Conversation";
+      setOrbState("idle");
+      wbVoiceStatus.textContent = "Still here whenever you are ready. Tap Start Live Voice Conversation to continue. / தயாராக இருந்தால் தொடங்குங்கள்.";
+      return;
+    }
+    clearListenRetry();
+    const baseDelay = typeof delayHint === "number" ? delayHint : 500 * listenRetryCount;
+    listenRetryTimer = setTimeout(function () {
+      listenRetryTimer = null;
+      if (liveSessionActive && !speechRec && !speechActive && !turnInFlight) {
+        startBrowserSpeechTurn();
+      }
+    }, Math.min(baseDelay, 4000));
+  }
+
   function startBrowserSpeechTurn() {
+    if (!liveSessionActive || speechRec || speechActive || turnInFlight) {
+      return;
+    }
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRec) {
       liveSessionActive = false;
       wbLiveSessionBtn.classList.remove("is-recording");
       wbLiveSessionBtn.textContent = "🎙 Start Live Voice Conversation";
-      wbVoiceStatus.textContent = "Live browser SpeechRecognition is unavailable here. Use '⏺ Record 16kHz WAV (IndicConformer)' or type below.";
+      wbVoiceStatus.textContent = "Live speech recognition is not available in this browser. Use the WAV recorder below, or type in the box.";
       return;
     }
-    if (speechRec) {
-      return;
-    }
-    stopSpeaking();
+    clearListenRetry();
     const rec = new SpeechRec();
     speechRec = rec;
     const langTag = wbLangSelect.value === "en" ? "en-IN" : "ta-IN";
     rec.lang = langTag;
     rec.interimResults = true;
+    rec.continuous = true;
     rec.maxAlternatives = 1;
     setOrbState("listening");
-    wbVoiceStatus.textContent = "🎙 Listening (" + langTag + ")… Speak naturally.";
+    wbVoiceStatus.textContent = "🎙 Listening (" + langTag + ")… பேசுங்கள் — take your time.";
 
-    let finalTranscript = "";
+    let finalText = "";
+    let interimText = "";
+    let submitted = false;
+    let silenceTimer = null;
+    let turnTimer = null;
+
+    function cleanupTimers() {
+      if (silenceTimer) {
+        clearTimeout(silenceTimer);
+        silenceTimer = null;
+      }
+      if (turnTimer) {
+        clearTimeout(turnTimer);
+        turnTimer = null;
+      }
+    }
+
+    function submitTranscript() {
+      if (submitted) {
+        return;
+      }
+      const text = (finalText || interimText).replace(/\s+/g, " ").trim();
+      if (!text) {
+        return;
+      }
+      submitted = true;
+      cleanupTimers();
+      if (speechRec === rec) {
+        speechRec = null;
+      }
+      try {
+        rec.abort();
+      } catch (_) {
+        // ignore
+      }
+      runVoiceAgentTurn(text, null);
+    }
+
+    function armSilenceTimer(delay) {
+      if (silenceTimer) {
+        clearTimeout(silenceTimer);
+      }
+      silenceTimer = setTimeout(function () {
+        silenceTimer = null;
+        submitTranscript();
+      }, delay);
+    }
+
     rec.onresult = function (event) {
-      const res = event.results[event.results.length - 1];
-      const text = res && res[0] ? res[0].transcript : "";
-      wellbeingInput.value = text;
-      if (res && res.isFinal) {
-        finalTranscript = text.trim();
+      if (submitted) {
+        return;
+      }
+      listenRetryCount = 0;
+      interimText = "";
+      let finalChanged = false;
+      const start = typeof event.resultIndex === "number" ? event.resultIndex : 0;
+      for (let i = start; i < event.results.length; i++) {
+        const result = event.results[i];
+        const alt = result && result[0];
+        const transcript = alt && alt.transcript ? String(alt.transcript) : "";
+        if (!transcript) {
+          continue;
+        }
+        if (result.isFinal) {
+          finalText = (finalText + " " + transcript).replace(/\s+/g, " ").trim();
+          finalChanged = true;
+        } else {
+          interimText = (interimText + " " + transcript).replace(/\s+/g, " ").trim();
+        }
+      }
+      const shown = (finalText + " " + interimText).replace(/\s+/g, " ").trim();
+      if (shown) {
+        wellbeingInput.value = shown;
+      }
+      // Submit after a natural pause: quick when a phrase is final, patient while still speaking.
+      armSilenceTimer(finalChanged ? 1350 : 2800);
+      if (shown) {
+        wbVoiceStatus.textContent = "🎙 Listening… “" + shown.slice(-90) + "”";
       }
     };
+
     rec.onerror = function (event) {
-      setOrbState("idle");
-      wbVoiceStatus.textContent = "Mic status: " + event.error + " (Click Start Live Voice Conversation to retry)";
-      if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+      const code = event && event.error ? event.error : "unknown";
+      if (code === "aborted" || submitted) {
+        return;
+      }
+      if (code === "not-allowed" || code === "service-not-allowed" || code === "audio-capture") {
         liveSessionActive = false;
         wbLiveSessionBtn.classList.remove("is-recording");
         wbLiveSessionBtn.textContent = "🎙 Start Live Voice Conversation";
+        cleanupTimers();
+        setOrbState("idle");
+        wbVoiceStatus.textContent = code === "audio-capture"
+          ? "No microphone was found. Connect a mic, upload a .WAV, or type below."
+          : "Microphone access is blocked. Allow mic permission for this site, then start again. Live speech also needs HTTPS or localhost.";
+        return;
       }
+      if (code === "no-speech") {
+        return;
+      }
+      if (code === "network") {
+        cleanupTimers();
+        wbVoiceStatus.textContent = "The browser's speech service could not be reached. Check your connection, or use the WAV recorder / type below.";
+        return;
+      }
+      if (code === "language-not-supported" || code === "bad-grammar") {
+        cleanupTimers();
+        wbVoiceStatus.textContent = "This browser cannot recognize " + langTag + " live. Try English, the WAV recorder, or type below.";
+        return;
+      }
+      cleanupTimers();
+      wbVoiceStatus.textContent = "Mic status: " + code;
     };
+
     rec.onend = function () {
-      speechRec = null;
-      if (finalTranscript) {
-        runVoiceAgentTurn(finalTranscript, null);
-      } else if (!liveSessionActive) {
-        setOrbState("idle");
-      } else {
-        setOrbState("idle");
-        wbVoiceStatus.textContent = "No speech detected. Click Start Live Voice Conversation or speak again.";
+      cleanupTimers();
+      if (speechRec === rec) {
+        speechRec = null;
       }
+      if (submitted || turnInFlight) {
+        return;
+      }
+      if (!liveSessionActive) {
+        setOrbState("idle");
+        return;
+      }
+      const text = (finalText || interimText).replace(/\s+/g, " ").trim();
+      if (text) {
+        submitTranscript();
+        return;
+      }
+      wbVoiceStatus.textContent = "I didn't catch that. Listen again in a moment… / மீண்டும் சொல்லுங்கள்.";
+      scheduleListenRetry();
     };
-    rec.start();
+
+    try {
+      rec.start();
+    } catch (_) {
+      if (speechRec === rec) {
+        speechRec = null;
+      }
+      scheduleListenRetry();
+      return;
+    }
+
+    turnTimer = setTimeout(function () {
+      if (!submitted) {
+        submitTranscript();
+      }
+    }, 22000);
   }
 
   function stopLiveSession() {
     liveSessionActive = false;
-    if (speechRec) {
-      try { speechRec.stop(); } catch (_) {}
-      speechRec = null;
-    }
+    clearListenRetry();
+    abortRecognition();
     stopSpeaking();
     setOrbState("idle");
     wbLiveSessionBtn.classList.remove("is-recording");
     wbLiveSessionBtn.textContent = "🎙 Start Live Voice Conversation";
-    wbVoiceStatus.textContent = "Live voice session paused.";
+    wbVoiceStatus.textContent = "Live voice session paused. / நிறுத்தப்பட்டது.";
   }
 
-  wbLiveSessionBtn.addEventListener("click", function () {
+  function startLiveSession() {
     if (liveSessionActive) {
-      stopLiveSession();
+      return;
+    }
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      wbVoiceStatus.textContent = "This browser can't listen live. Try Chrome or Edge, or use '⏺ Record 16kHz WAV' or the text box below.";
+      setOrbState("idle");
       return;
     }
     liveSessionActive = true;
+    listenRetryCount = 0;
     wbLiveSessionBtn.classList.add("is-recording");
     wbLiveSessionBtn.textContent = "⏹ Stop Live Voice Session";
+    stopSpeaking();
     const langTag = wbLangSelect.value === "en" ? "en-IN" : "ta-IN";
     const greeting = langTag === "en-IN"
       ? "Vanakkam! I am listening. How are you feeling today?"
-      : "வணக்கம்! சொல்லுங்கள், நான் கேட்கிறேன்.";
+      : "வணக்கம்! நான் கேட்கிறேன். இன்று எப்படி இருக்கிறது?";
     speakAgentReply(greeting, langTag, function () {
       if (liveSessionActive) {
         startBrowserSpeechTurn();
       }
     });
+  }
+
+  wbLiveSessionBtn.addEventListener("click", function () {
+    unlockReplyAudio();
+    if (liveSessionActive) {
+      stopLiveSession();
+    } else {
+      startLiveSession();
+    }
   });
 
+  if (voiceOrbContainer) {
+    voiceOrbContainer.setAttribute("role", "button");
+    voiceOrbContainer.setAttribute("tabindex", "0");
+    voiceOrbContainer.setAttribute("aria-label", "Voice agent: tap to start, interrupt, or speak");
+    voiceOrbContainer.addEventListener("click", function () {
+      unlockReplyAudio();
+      if (speechActive || audioElementPlaying()) {
+        stopSpeaking();
+        if (liveSessionActive) {
+          wbVoiceStatus.textContent = "Interrupted. Listening again… / தொடர்ந்து பேசுங்கள்.";
+          setTimeout(function () {
+            if (liveSessionActive) {
+              startBrowserSpeechTurn();
+            }
+          }, 180);
+        } else {
+          setOrbState("idle");
+          wbVoiceStatus.textContent = "Stopped. Tap Start Live Voice Conversation to talk.";
+        }
+        return;
+      }
+      if (liveSessionActive) {
+        startBrowserSpeechTurn();
+      } else {
+        startLiveSession();
+      }
+    });
+    voiceOrbContainer.addEventListener("keydown", function (event) {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        voiceOrbContainer.click();
+      }
+    });
+  }
+
+  if (wbLangSelect) {
+    wbLangSelect.addEventListener("change", function () {
+      if (!liveSessionActive) {
+        return;
+      }
+      abortRecognition();
+      stopSpeaking();
+      setOrbState("idle");
+      wbVoiceStatus.textContent = "Language switched. Tap the orb to continue. / தொடர அழுத்துங்கள்.";
+    });
+  }
+
   wbStopSpeakBtn.addEventListener("click", function () {
-    stopLiveSession();
+    const wasSpeaking = speechActive || audioElementPlaying();
+    abortRecognition();
+    stopSpeaking();
+    setOrbState("idle");
+    if (liveSessionActive) {
+      wbVoiceStatus.textContent = wasSpeaking
+        ? "Speech stopped. Tap the orb to keep talking. / பேச்சை நிறுத்தியது."
+        : "Microphone paused. Tap the orb to resume. / தொடர அழுத்துங்கள்.";
+    } else {
+      wbVoiceStatus.textContent = "Speech stopped.";
+    }
   });
 
   wbClearVoiceBtn.addEventListener("click", function () {
@@ -1212,13 +2875,15 @@
     if (!q) {
       return;
     }
+    unlockReplyAudio();
     runVoiceAgentTurn(q, null);
   });
 
   wellbeingChips.forEach(function (chip) {
     chip.addEventListener("click", function () {
-      const theme = chip.getAttribute("data-theme");
-      const query = chip.getAttribute("data-query") || "";
+      const theme = chip.getAttribute("data-theme"); // normally null now: prompts send the full sentence, so theme is not forced
+      const query = (chip.getAttribute("data-query") || chip.getAttribute("data-prompt") || "").trim();
+      unlockReplyAudio();
       runVoiceAgentTurn(query, theme);
     });
   });
@@ -1266,8 +2931,12 @@
     const newLen = Math.max(1, Math.round(floatBuf.length / ratio));
     const out = new Float32Array(newLen);
     for (let i = 0; i < newLen; i++) {
-      const idx = Math.min(floatBuf.length - 1, Math.floor(i * ratio));
-      out[i] = floatBuf[idx];
+      const pos = i * ratio;
+      const idx = Math.floor(pos);
+      const frac = pos - idx;
+      const s0 = floatBuf[Math.min(idx, floatBuf.length - 1)];
+      const s1 = floatBuf[Math.min(idx + 1, floatBuf.length - 1)];
+      out[i] = s0 + (s1 - s0) * frac;
     }
     return out;
   }
@@ -1303,9 +2972,10 @@
   }
 
   async function sendWavToIndicConformer(wavBlob) {
-    wbVoiceStatus.textContent = "Transcribing Tamil speech via AI4Bharat IndicConformer…";
+    const langParam = (wbLangSelect && wbLangSelect.value === "en") ? "en" : "ta";
+    wbVoiceStatus.textContent = "Transcribing speech via AI4Bharat IndicConformer…";
     try {
-      const resp = await fetch("/api/voice/transcribe", {
+      const resp = await fetch("/api/voice/transcribe?language=" + encodeURIComponent(langParam), {
         method: "POST",
         headers: { "Content-Type": "audio/wav" },
         body: wavBlob,
@@ -1331,6 +3001,9 @@
       const st = wavRecState;
       wavRecState = null;
       st.processor.disconnect();
+      if (st.silentGain) {
+        st.silentGain.disconnect();
+      }
       st.source.disconnect();
       st.stream.getTracks().forEach(function (t) { t.stop(); });
       const total = st.chunks.reduce(function (acc, c) { return acc + c.length; }, 0);
@@ -1341,7 +3014,7 @@
       const wavBlob = encodeWav16kMono(resampled);
       st.ctx.close();
       wbWavRecBtn.classList.remove("is-recording");
-      wbWavRecBtn.textContent = "⏺ Record 16kHz WAV → IndicConformer";
+      wbWavRecBtn.textContent = "⏺ Record 16kHz WAV (IndicConformer)";
       sendWavToIndicConformer(wavBlob);
       return;
     }
@@ -1356,13 +3029,16 @@
       const ctx = new AudioCtx();
       const source = ctx.createMediaStreamSource(stream);
       const processor = ctx.createScriptProcessor(4096, 1, 1);
+      const silentGain = ctx.createGain();
+      silentGain.gain.value = 0;
       const chunks = [];
       processor.onaudioprocess = function (ev) {
         chunks.push(new Float32Array(ev.inputBuffer.getChannelData(0)));
       };
       source.connect(processor);
-      processor.connect(ctx.destination);
-      wavRecState = { stream: stream, ctx: ctx, source: source, processor: processor, chunks: chunks, sampleRate: ctx.sampleRate };
+      processor.connect(silentGain);
+      silentGain.connect(ctx.destination);
+      wavRecState = { stream: stream, ctx: ctx, source: source, processor: processor, silentGain: silentGain, chunks: chunks, sampleRate: ctx.sampleRate };
       wbWavRecBtn.classList.add("is-recording");
       wbWavRecBtn.textContent = "⏹ Stop & Transcribe WAV";
       wbVoiceStatus.textContent = "Recording 16 kHz mono WAV… Click again to send to IndicConformer.";
@@ -1648,6 +3324,7 @@
 
   renderJournal();
   initVoiceWelcome();
+  loadServerCapabilities();
   loadChapters();
   loadKuralById(1);
   initChatWelcome();

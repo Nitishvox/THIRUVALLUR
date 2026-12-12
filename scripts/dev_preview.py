@@ -15,6 +15,8 @@ import os
 import random
 import re
 import tempfile
+import threading
+import time
 from collections import Counter
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -33,7 +35,19 @@ try:
 except ImportError:
     Groq = None  # type: ignore[assignment]
 
-from crewai_app.tools import ThirukkuralKnowledgeBase, WELLBEING_THEMES, build_local_wellbeing_response
+from crewai_app.tools import (
+    ThirukkuralKnowledgeBase,
+    WELLBEING_THEMES,
+    build_local_wellbeing_response,
+    expand_tamil_latin_aliases,
+    expand_tamil_synonyms,
+    extract_chapter_numbers,
+    extract_kural_ids,
+    has_tamil_script,
+    pure_tamil_speech,
+    spoken_tracks,
+    user_wants_kural,
+)
 from crewai_app.voice_agent import transcribe_with_indicconformer
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -154,7 +168,8 @@ def compute_facts_and_figures(dataset: dict[str, Any]) -> dict[str, Any]:
             "multilingual_model": "ai4bharat/indic-conformer-600m-multilingual",
             "multilingual_params": "~600M (22 scheduled Indian languages including Tamil)",
             "audio_format": "16 kHz mono PCM WAV",
-            "tts_model": "ai4bharat/indic-parler-tts + Browser ta-IN SpeechSynthesis",
+            "tts_model": "Tamil female only: Indic Parler-TTS 'Jaya' (Apache-2.0) or Piper ta_IN-HemaLatha-medium (Jeyaram-K, Apache-2.0)",
+            "tts_voice": "Female Tamil · Jaya (Indic Parler-TTS) / HemaLatha (Piper)",
             "license": "MIT Open Source (Zero API cost)",
         },
     }
@@ -184,20 +199,27 @@ def _word_hit(token: str, text: str) -> bool:
     return re.search(rf"\b{re.escape(token)}\b", text) is not None
 
 
+def _tamil_stem_hit(token: str, text: str) -> bool:
+    """Tamil words change their ending (கோபம் + அதிகம்). Match the first
+    3-4 chars of a Tamil token as a substring so inflected forms still hit,
+    while a random substring of a long word does not.
+    """
+    if not any("\u0B80" <= ch <= "\u0BFF" for ch in token):
+        return False
+    stem = token[:4] if len(token) >= 4 else token
+    return stem in text
+
+
 def select_relevant_kurals(message: str, limit: int = 3) -> list[dict[str, Any]]:
     """Find genuinely relevant Kurals; return [] for casual greetings/small talk."""
     if is_casual_message(message):
         return []
+    # Latin-script Tamil ('kopam') and common spoken words (கோபம்) must become
+    # corpus words (சினம் / வெகுளி) before tokenising, else they never match.
+    message = expand_tamil_synonyms(expand_tamil_latin_aliases(message))
 
-    explicit_ids: list[int] = []
-    for match in re.finditer(r"(?:\bkural\s*#?|\bnumber\s+|#)(\d{1,4})\b", message, re.IGNORECASE):
-        kid = int(match.group(1))
-        if 1 <= kid <= 1330 and kid not in explicit_ids:
-            explicit_ids.append(kid)
-    if not explicit_ids and message.strip().isdigit():
-        kid = int(message.strip())
-        if 1 <= kid <= 1330:
-            explicit_ids.append(kid)
+    explicit_ids = extract_kural_ids(message)
+    explicit_chapters = extract_chapter_numbers(message) if not explicit_ids else []
 
     selected: list[dict[str, Any]] = []
     seen_ids: set[int] = set()
@@ -208,6 +230,20 @@ def select_relevant_kurals(message: str, limit: int = 3) -> list[dict[str, Any]]
             seen_ids.add(kid)
 
     if len(selected) >= limit:
+        return selected[:limit]
+
+    for ch_no in explicit_chapters:
+        for k in KB.get_chapter(ch_no):
+            if k["id"] not in seen_ids:
+                selected.append(k)
+                seen_ids.add(k["id"])
+                if len(selected) >= limit:
+                    return selected[:limit]
+
+    low_msg = message.casefold()
+    if not selected and any(p in low_msg for p in ("random kural", "any kural", "daily kural", "ஏதாவது ஒரு குறள்", "ஒரு குறள் சொல்லுங்கள்")):
+        k = random.choice(DATASET["kurals"])
+        selected.append(k)
         return selected[:limit]
 
     tokens = [
@@ -225,11 +261,11 @@ def select_relevant_kurals(message: str, limit: int = 3) -> list[dict[str, Any]]
             ta_text = k["tamil_text"]
             score = 0
             for tok in tokens:
-                if _word_hit(tok, ch_text):
+                if _word_hit(tok, ch_text) or _tamil_stem_hit(tok, ch_text):
                     score += 4
                 if _word_hit(tok, en_text):
                     score += 3
-                if _word_hit(tok, ta_text):
+                if _word_hit(tok, ta_text) or _tamil_stem_hit(tok, ta_text):
                     score += 5
             if score > 0:
                 scored.append((score, k))
@@ -241,21 +277,288 @@ def select_relevant_kurals(message: str, limit: int = 3) -> list[dict[str, Any]]
         if len(selected) >= limit:
             break
 
+    if not selected:
+        # Last rung: best well-being theme for this message (same themes the
+        # voice agent uses). A user emotion word must always find its Kurals.
+        from crewai_app.tools import _theme_score
+
+        q = message.casefold()
+        best_key, best_score = None, 0
+        for key, cfg in WELLBEING_THEMES.items():
+            s = _theme_score(q, cfg["keywords"])
+            if s > best_score:
+                best_key, best_score = key, s
+        if best_key:
+            for kid in WELLBEING_THEMES[best_key]["kural_ids"]:
+                k = DATASET["_by_id"].get(kid)
+                if k and kid not in seen_ids:
+                    selected.append(k)
+                    seen_ids.add(kid)
+                    if len(selected) >= limit:
+                        break
+
     return selected[:limit]
 
 
-def build_system_prompt(kurals: list[dict[str, Any]]) -> str:
-    """Optimized, concise system prompt tailored to whether Kurals were matched."""
+AGENT_TOOL_SCHEMAS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "get_kural_by_id",
+            "description": "Retrieve a specific verified Thirukkural couplet by ID (1 to 1330).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "kural_id": {"type": "integer", "description": "Kural number from 1 to 1330."},
+                },
+                "required": ["kural_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_chapter_kurals",
+            "description": "Retrieve Kurals from a specific Thirukkural chapter (1 to 133).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "chapter_number": {"type": "integer", "description": "Chapter number 1 to 133."},
+                    "limit": {"type": "integer", "description": "Number of kurals to return (1-5)."},
+                },
+                "required": ["chapter_number"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_kurals",
+            "description": "Search the verified 1,330-kural corpus by Tamil or English keyword or theme.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Tamil or English topic or keyword."},
+                    "book": {"type": "string", "enum": ["Virtue", "Wealth", "Love"], "description": "Optional book filter."},
+                    "limit": {"type": "integer", "description": "Max results (1-5)."},
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_random_kural",
+            "description": "Retrieve one random verified Kural, optionally filtered by Book.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "book": {"type": "string", "enum": ["Virtue", "Wealth", "Love"]},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_thirukkural_structure",
+            "description": "Get structural overview: 3 Books (Virtue, Wealth, Love), 10 Iyals, 133 Chapters, 1,330 Kurals.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+]
+
+
+def _format_tool_kural(k: dict[str, Any]) -> str:
+    return (
+        f"Kural #{k['id']} | Book: {k['book']} ({k['book_ta']}) | "
+        f"Chapter {k['chapter_number']}: {k['chapter_name']} ({k['chapter_name_ta']})\n"
+        f"Tamil: {k['tamil_line_1']} / {k['tamil_line_2']}\n"
+        f"English: {k['english_text']}"
+    )
+
+
+def _execute_agent_tool(
+    name: str,
+    raw_args: str | dict[str, Any],
+    collected_kurals: list[dict[str, Any]],
+    seen_ids: set[int],
+    agent_steps: list[str],
+) -> str:
+    """Execute one grounded Thirukkural corpus tool and track cited Kurals."""
+    try:
+        args = json.loads(raw_args) if isinstance(raw_args, str) else dict(raw_args or {})
+    except Exception:
+        args = {}
+
+    def _add(items: list[dict[str, Any]]) -> None:
+        for item in items:
+            kid = item.get("id")
+            if isinstance(kid, int) and kid not in seen_ids:
+                collected_kurals.append(item)
+                seen_ids.add(kid)
+
+    if name == "get_kural_by_id":
+        kid = int(args.get("kural_id", 0) or 0)
+        k = KB.get_by_id(kid)
+        agent_steps.append(f"get_kural_by_id(#{kid})")
+        if not k:
+            return f"Kural #{kid} not found. Valid IDs are 1..1330."
+        _add([k])
+        return _format_tool_kural(k)
+
+    if name == "get_chapter_kurals":
+        ch = int(args.get("chapter_number", 0) or 0)
+        lim = max(1, min(int(args.get("limit", 3) or 3), 5))
+        rows = KB.get_chapter(ch)[:lim]
+        agent_steps.append(f"get_chapter_kurals(Ch.{ch})")
+        if not rows:
+            return f"Chapter {ch} not found. Valid chapters are 1..133."
+        _add(rows)
+        return "\n\n".join(_format_tool_kural(k) for k in rows)
+
+    if name == "search_kurals":
+        q = str(args.get("query", "")).strip()
+        book = args.get("book")
+        lim = max(1, min(int(args.get("limit", 3) or 3), 5))
+        expanded_q = expand_tamil_synonyms(expand_tamil_latin_aliases(q))
+        hits = KB.search(expanded_q, book=book, limit=lim)
+        if not hits:
+            hits = select_relevant_kurals(q, limit=lim)
+        agent_steps.append(f"search_kurals('{q[:24]}')")
+        if not hits:
+            return f"No Kurals matched '{q}'."
+        _add(hits)
+        return "\n\n".join(_format_tool_kural(k) for k in hits)
+
+    if name == "get_random_kural":
+        book = str(args.get("book") or "").strip().casefold()
+        pool = [k for k in DATASET["kurals"] if not book or k["book"].casefold() == book]
+        chosen = random.choice(pool or DATASET["kurals"])
+        agent_steps.append(f"get_random_kural(#{chosen['id']})")
+        _add([chosen])
+        return _format_tool_kural(chosen)
+
+    if name == "get_thirukkural_structure":
+        agent_steps.append("get_thirukkural_structure")
+        return json.dumps(KB.get_values_summary(), ensure_ascii=False)
+
+    return f"Unknown tool '{name}'."
+
+
+def _run_groq_agentic(
+    client: Any,
+    model: str,
+    messages: list[dict[str, Any]],
+    max_tokens: int,
+    temperature: float,
+    allow_tools: bool,
+    initial_kurals: list[dict[str, Any]],
+) -> tuple[str, list[dict[str, Any]], list[str]]:
+    """Run Groq completion with optional multi-step tool calling, safe for mocks."""
+    tool_kurals: list[dict[str, Any]] = []
+    tool_seen_ids: set[int] = set()
+    agent_steps: list[str] = []
+
+    def _merged_kurals() -> list[dict[str, Any]]:
+        if not tool_kurals:
+            return list(initial_kurals)[:3]
+        out = list(tool_kurals)
+        seen = set(tool_seen_ids)
+        for k in initial_kurals:
+            kid = k.get("id")
+            if isinstance(kid, int) and kid not in seen:
+                out.append(k)
+                seen.add(kid)
+        return out[:3]
+
+    if allow_tools:
+        working = list(messages)
+        for _ in range(3):
+            try:
+                completion = client.chat.completions.create(
+                    model=model,
+                    messages=working,
+                    tools=AGENT_TOOL_SCHEMAS,
+                    tool_choice="auto",
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                )
+            except TypeError:
+                # Mocked Groq clients in unit tests only accept the 4 core args.
+                allow_tools = False
+                break
+
+            msg = completion.choices[0].message
+            tool_calls = getattr(msg, "tool_calls", None) or []
+            if not tool_calls:
+                text = (getattr(msg, "content", None) or "").strip()
+                return text, _merged_kurals(), agent_steps
+
+            assistant_entry: dict[str, Any] = {
+                "role": "assistant",
+                "content": getattr(msg, "content", None) or "",
+                "tool_calls": [
+                    {
+                        "id": getattr(tc, "id", f"call_{idx}"),
+                        "type": "function",
+                        "function": {
+                            "name": tc.function.name,
+                            "arguments": tc.function.arguments or "{}",
+                        },
+                    }
+                    for idx, tc in enumerate(tool_calls)
+                ],
+            }
+            working.append(assistant_entry)
+            for idx, tc in enumerate(tool_calls):
+                result_str = _execute_agent_tool(
+                    tc.function.name,
+                    tc.function.arguments or "{}",
+                    tool_kurals,
+                    tool_seen_ids,
+                    agent_steps,
+                )
+                working.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": getattr(tc, "id", f"call_{idx}"),
+                        "content": result_str,
+                    }
+                )
+
+    completion = client.chat.completions.create(
+        model=model,
+        messages=messages,
+        max_tokens=max_tokens,
+        temperature=temperature,
+    )
+    text = (completion.choices[0].message.content or "").strip()
+    return text, _merged_kurals(), agent_steps
+
+
+def build_system_prompt(kurals: list[dict[str, Any]], allow_tools: bool = False) -> str:
+    """Grounded prompt for the chat LLM. The model must answer the user's
+    actual question first, then explain only the verified Kurals below.
+    """
     if not kurals:
+        tool_note = (
+            "- You have tools (`get_kural_by_id`, `get_chapter_kurals`, `search_kurals`, "
+            "`get_random_kural`, `get_thirukkural_structure`). Use them ONLY if the user "
+            "explicitly asks for a Kural, chapter, quote, or Thirukkural structure.\n"
+            if allow_tools
+            else ""
+        )
         return (
             "You are Thirukkural AI, a warm, concise assistant for the Thirukkural "
             "(1,330 classical Tamil couplets across Virtue, Wealth, and Love).\n\n"
             "Instructions:\n"
-            "- The user sent a greeting, acknowledgement, or general chat message, so respond "
-            "naturally and briefly in 1-3 friendly sentences.\n"
-            "- Do NOT quote or invent random Kural numbers or couplets for a simple greeting.\n"
-            "- Invite them to ask about a topic (e.g., anger, leadership, friendship, gratitude) "
-            "or a specific Kural number (1-1330)."
+            "- Respond naturally, empathetically, and clearly in 1-4 sentences.\n"
+            + tool_note +
+            "- Do NOT quote or invent random Kural numbers or couplets unless the user asked for a Kural or you retrieved one via a tool.\n"
+            "- Reply in the same language the user used (Tamil script if they wrote Tamil, "
+            "English if they wrote English, or clear Tamil+English if they mixed both)."
         )
 
     context_blocks = [
@@ -271,45 +574,115 @@ def build_system_prompt(kurals: list[dict[str, Any]]) -> str:
     return (
         "You are Thirukkural AI, a wise, practical assistant grounded in Thiruvalluvar's Thirukkural.\n\n"
         "Instructions:\n"
-        "1. Rely ONLY on the verified Kurals provided below—never invent Kural IDs or Tamil text.\n"
-        "2. The UI already renders the full Kural cards right above your answer, so do NOT repeat "
-        "raw couplet blocks; instead provide:\n"
-        "   - A direct, empathetic 1-2 sentence answer.\n"
-        "   - Concise bullet points explaining how each cited Kural (#ID) applies.\n"
-        "   - One clear practical takeaway.\n"
-        "3. Keep formatting clean (short paragraphs and simple bullets, no markdown tables).\n\n"
+        "1. Answer the user's actual question FIRST, in 1-2 warm, direct sentences.\n"
+        "2. STRICT KURAL GATE: Explain ONLY verified Kurals from the context below or retrieved via your tools, citing each as Kural #ID. "
+        "Never invent Kural IDs, Tamil lines, or translations.\n"
+        "3. The UI already shows full Kural cards, so do NOT repeat raw couplet blocks. "
+        "Explain what each Kural means for the user's situation in one short line.\n"
+        "4. End with ONE clear practical takeaway the user can do today.\n"
+        "5. Keep it short: at most 5 short paragraphs or bullets, no markdown tables.\n"
+        "6. Reply in the same language the user used (Tamil script if they wrote Tamil, "
+        "English if they wrote English).\n\n"
         "Verified Kurals:\n" + "\n\n---\n\n".join(context_blocks)
     )
 
 
 def generate_local_chat_reply(message: str, kurals: list[dict[str, Any]]) -> dict[str, Any]:
-    """Zero-cost, offline grounded reply when GROQ_API_KEY is not configured."""
-    if not kurals:
+    """Offline grounded reply when GROQ_API_KEY is not configured.
+
+    Proper behaviour per case:
+    - greeting/small talk  -> friendly greeting (no Kural list)
+    - topic/question       -> short answer + the matched Kurals explained
+    - no match             -> honest "I could not find a Kural for that" + help, never silence
+    """
+    ta = has_tamil_script(message)
+    if is_casual_message(message):
         return {
             "reply": (
-                "Vanakkam! வணக்கம்! I am running in **100% Free Local Open-Source Mode** (no API key needed). "
-                "Ask me about stress, anger, health, gratitude, friendship, or any Kural number (1–1330)."
+                "Vanakkam! வணக்கம்! இன்று உங்களுக்கு எப்படி உதவலாம்? "
+                "மன அழுத்தம், கோபம், உடல் நலம், நட்பு அல்லது 1 முதல் 1330 வரை எந்தக் குறளையும் கேட்கலாம்."
+                if ta
+                else "Vanakkam! வணக்கம்! How can I help you today?\n\n"
+                "You can ask about stress, anger, health, gratitude, friendship, "
+                "or any Kural number from 1 to 1330."
             ),
             "kurals": [],
             "model": "local-open-corpus",
+            "agent_steps": ["greeting"],
         }
-    bullets = "\n".join(
-        f"- **Kural #{k['id']}** (*{k['chapter_name']}* · {k['chapter_name_ta']}): {k['english_text']}"
-        for k in kurals
-    )
+    if not kurals and not user_wants_kural(message):
+        # Normal talk: listen first. No Kural, no heading, no practice framing.
+        talk_ta = "நீங்கள் சொன்னதைக் கேட்டேன். அது உங்கள் மனதில் இருக்கிறது. அதைப் பற்றி இன்னும் சொல்ல முடியுமா?"
+        talk_en = "I hear you. It is on your mind. Can you tell me more about that? If you want a Kural, just ask for one."
+        return {
+            "reply": talk_ta if ta else talk_en,
+            "kurals": [],
+            "model": "local-open-corpus",
+            "agent_steps": ["conversational"],
+        }
+    if not kurals:
+        return {
+            "reply": (
+                "அந்தக் கேள்விக்குப் பொருத்தமான குறள் கிடைக்கவில்லை.\n\n"
+                "கோபம், அமைதி, நட்பு, நன்றி போன்ற சொற்களைப் பயன்படுத்தி அல்லது 1 முதல் 1330 வரை குறள் எண்ணைக் கேளுங்கள்."
+                if ta
+                else "I could not find a Kural that matches that question.\n\n"
+                "Please try different words — for example anger, stress, health, "
+                "gratitude, friendship, leadership — or ask for a specific Kural "
+                "number from 1 to 1330. If you only want to talk, tell me what is on your mind — "
+                "I will listen, and give a Kural only when you ask for one."
+            ),
+            "kurals": [],
+            "model": "local-open-corpus",
+            "agent_steps": ["search_kurals(no_match)"],
+        }
+    lead = kurals[0]
+    if ta:
+        lines = [
+            f"குறள் #{lead['id']} ({lead['chapter_name_ta']} · {lead['chapter_name']}):",
+            lead["english_text"],
+        ]
+        if len(kurals) > 1:
+            lines.append("")
+            lines.append("தொடர்புடைய குறள்கள்:")
+            for k in kurals[1:]:
+                lines.append(
+                    f"- **குறள் #{k['id']}** (*{k['chapter_name_ta']}* · {k['chapter_name']}): {k['english_text']}"
+                )
+        lines.append("")
+        lines.append(
+            "பயிற்சி: மேலே உள்ள குறளை மெதுவாகப் படித்து, இன்று ஒரு சிறிய நல்ல செயலைத் தொடங்குங்கள். "
+            "தமிழ் குரலில் கேட்க **▶** அழுத்துங்கள்."
+        )
+    else:
+        lines = [
+            f"Based on Kural #{lead['id']} ({lead['chapter_name']} · {lead['chapter_name_ta']}):",
+            lead["english_text"],
+        ]
+        if len(kurals) > 1:
+            lines.append("")
+            lines.append("Related Kurals:")
+            for k in kurals[1:]:
+                lines.append(
+                    f"- **Kural #{k['id']}** (*{k['chapter_name']}* · {k['chapter_name_ta']}): {k['english_text']}"
+                )
+        lines.append("")
+        lines.append(
+            "Takeaway: read the Kural above once slowly, then choose one small action from it today. "
+            "Tap **▶** on the card to hear the Tamil recitation."
+        )
     return {
-        "reply": (
-            f"Here is verified Thirukkural wisdom matching your query:\n\n{bullets}\n\n"
-            "Click **▶** on any artifact card above to hear the Tamil recitation."
-        ),
+        "reply": "\n".join(lines),
         "kurals": kurals,
         "model": "local-open-corpus",
+        "agent_steps": [f"grounded: #{k['id']}" for k in kurals],
     }
 
 
 def generate_chat_reply(message: str, history: list[dict[str, str]]) -> dict[str, Any]:
-    """Retrieve grounded Kurals (when relevant) and synthesize a reply via Groq or free local mode."""
-    kurals = select_relevant_kurals(message, limit=3)
+    """Retrieve grounded Kurals (when relevant) and synthesize a reply via Agentic Groq or free local mode."""
+    wants_kural = user_wants_kural(message)
+    kurals = select_relevant_kurals(message, limit=3) if wants_kural else []
     api_key = os.environ.get("GROQ_API_KEY")
     if not api_key or Groq is None:
         return generate_local_chat_reply(message, kurals)
@@ -318,9 +691,10 @@ def generate_chat_reply(message: str, history: list[dict[str, str]]) -> dict[str
     if model.startswith("groq/"):
         model = model[len("groq/"):]
 
-    system_prompt = build_system_prompt(kurals)
+    allow_tools = wants_kural and not is_casual_message(message)
+    system_prompt = build_system_prompt(kurals, allow_tools=allow_tools)
 
-    messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
+    messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
     for turn in history[-6:]:
         role = turn.get("role", "")
         content = str(turn.get("content", "")).strip()
@@ -328,34 +702,95 @@ def generate_chat_reply(message: str, history: list[dict[str, str]]) -> dict[str
             messages.append({"role": role, "content": content[:500]})
     messages.append({"role": "user", "content": message})
 
-    client = Groq(api_key=api_key)
-    completion = client.chat.completions.create(
-        model=model,
-        messages=messages,
-        max_tokens=1400,
-        temperature=0.4,
-    )
-    reply_text = (completion.choices[0].message.content or "").strip()
+    try:
+        client = Groq(api_key=api_key)
+        reply_text, final_kurals, agent_steps = _run_groq_agentic(
+            client,
+            model,
+            messages,
+            max_tokens=1400,
+            temperature=0.4,
+            allow_tools=allow_tools,
+            initial_kurals=kurals,
+        )
+    except Exception as exc:
+        # Fallback ladder: Groq failed -> local grounded reply, never silence.
+        print(f"Groq chat failed ({exc}); serving local reply")
+        return generate_local_chat_reply(message, kurals)
     if not reply_text:
-        if kurals:
+        if final_kurals:
             reply_text = (
-                f"Based on Kural #{kurals[0]['id']} ({kurals[0]['chapter_name']}): "
-                f"{kurals[0]['english_text']}"
+                f"Based on Kural #{final_kurals[0]['id']} ({final_kurals[0]['chapter_name']}): "
+                f"{final_kurals[0]['english_text']}"
             )
         else:
             reply_text = "Vanakkam! Ask me about any life topic or Kural number (1-1330), and I will share relevant Kurals and their meaning."
 
+    if final_kurals and not agent_steps:
+        agent_steps = [f"grounded: #{k['id']}" for k in final_kurals]
+
     return {
         "reply": reply_text,
-        "kurals": kurals,
+        "kurals": final_kurals,
         "model": model,
+        "agent_steps": agent_steps,
     }
 
 
-def _strip_markdown_for_speech(text: str) -> str:
-    cleaned = re.sub(r"```[\s\S]*?```", " ", text)
-    cleaned = re.sub(r"[#*_`>|]", "", cleaned)
-    return re.sub(r"\s+", " ", cleaned).strip()
+def _strip_markdown_for_speech(text: str, max_chars: int = 700) -> str:
+    cleaned = re.sub(r"```[\s\S]*?```", " ", str(text or ""))
+    cleaned = re.sub(r"[#*_`>|]", " ", cleaned)
+    cleaned = re.sub(r"[\U0001F000-\U0001FAFF\u2600-\u27BF]", " ", cleaned)
+    cleaned = cleaned.replace("—", ", ").replace("–", ", ")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if len(cleaned) > max_chars:
+        cleaned = cleaned[:max_chars].rsplit(" ", 1)[0].rstrip(" ,;:") + "."
+    return cleaned
+
+
+def detect_voice_intent(message: str) -> str | None:
+    """Route spoken small talk so the agent does not answer a 'thank you' with a canned greeting."""
+    text = re.sub(r"[^\w\s\u0B80-\u0BFF']", " ", message.casefold())
+    text = re.sub(r"\s+", " ", text).strip()
+    if not text:
+        return "greeting"
+    words = set(text.split())
+    if words & {"thanks", "thank", "thankyou", "thx", "நன்றி", "நன்றிகள்"}:
+        return "thanks"
+    if words & {"bye", "goodbye", "goodnight", "farewell", "பை", "விடை"}:
+        return "bye"
+    if "how are you" in text or "how r u" in text or "எப்படி இருக்க" in text:
+        return "how_are_you"
+    if "who are you" in text or "what can you do" in text or "நீ யார்" in text:
+        return "identity"
+    if is_casual_message(message):
+        return "greeting"
+    return None
+
+
+def _history_topics_ta(history: list[dict[str, str]]) -> list[str]:
+    """Last user topics from history, Tamil-first, for follow-up answers."""
+    topics: list[str] = []
+    for turn in reversed(history or []):
+        if turn.get("role") == "user":
+            txt = str(turn.get("content", "")).strip()
+            if txt:
+                topics.append(txt)
+    return topics
+
+
+def _history_followup_short(message: str, history: list[dict[str, str]]) -> bool:
+    """Short replies like 'yes', 'continue', 'சொல்லுங்க' continue the last topic."""
+    m = re.sub(r"[^\w\s\u0B80-\u0BFF']", " ", str(message or "").casefold())
+    m = re.sub(r"\s+", " ", m).strip()
+    if not m or not history:
+        return False
+    continue_words = {
+        "yes", "yeah", "ok", "okay", "continue", "go on", "tell me more", "more",
+        "சரி", "சொல்லுங்கள்", "சொல்லு", "தொடருங்கள்", "மேலும்", "ஆம்",
+    }
+    words = set(m.split())
+    return bool(words & continue_words) and len(m.split()) <= 5
 
 
 def generate_voice_agent_reply(
@@ -364,125 +799,242 @@ def generate_voice_agent_reply(
     language: str = "ta",
     mode: str = "wellbeing",
 ) -> dict[str, Any]:
-    """Live conversational Voice Agent using Groq (`openai/gpt-oss-20b`), Ollama, or free local corpus."""
+    """Live conversational Voice Agent using Agentic Groq (`openai/gpt-oss-20b`), Ollama, or free local corpus."""
     cleaned = message.strip()
-    casual = is_casual_message(cleaned)
+    intent = detect_voice_intent(cleaned)
+    api_key = os.environ.get("GROQ_API_KEY")
+    ollama_model = os.environ.get("OLLAMA_MODEL", "").strip()
+    has_llm = bool((api_key and Groq is not None) or ollama_model)
+
+    raw_lang = str(language or "ta").strip().lower()
+    if raw_lang.startswith("bi") or raw_lang == "auto":
+        requested = "ta" if has_tamil_script(cleaned) else ("en" if re.search(r"[A-Za-z]", cleaned) else "ta")
+        is_bilingual_mode = True
+    elif raw_lang.startswith("en"):
+        requested = "en"
+        is_bilingual_mode = False
+    else:
+        requested = "ta"
+        is_bilingual_mode = False
+
+    user_topics = _history_topics_ta(history)
+    last_user_topic = user_topics[0] if user_topics else ""
+
+    # Follow-up without an LLM: "yes / continue / சொல்லுங்கள்" continues the last user topic.
+    if _history_followup_short(cleaned, history) and not has_llm:
+        wb = build_local_wellbeing_response(
+            KB, last_user_topic or cleaned,
+            history_topics_ta=user_topics,
+        )
+        tracks = dict(wb["spoken_tracks"])
+        if not has_tamil_script(tracks.get("ta", "")):
+            tracks["ta"] = "முன்பு பேசியதைத் தொடர்ந்து சொல்லுங்கள். நான் கேட்கிறேன்."
+        return {
+            "reply": wb["reply"],
+            "spoken_reply": tracks[requested],
+            "spoken_bilingual": tracks[requested],
+            "spoken_lang": "en-IN" if requested == "en" else "ta-IN",
+            "spoken_tracks": tracks,
+            "kurals": wb["kurals"][:2] if user_wants_kural(last_user_topic or cleaned) else [],
+            "theme": wb["theme"],
+            "model": "local-open-corpus",
+            "agent_steps": ["followup_context"],
+        }
+
+    casual = is_casual_message(cleaned) or intent in {"thanks", "bye", "how_are_you", "identity"}
+    wants_kural = user_wants_kural(cleaned)
 
     if casual:
         kurals: list[dict[str, Any]] = []
-        theme_key = "greeting"
-        local_spoken = (
-            "வணக்கம்! நான் திருக்குறள் நலவாழ்வு குரல் துணை. உங்கள் மனநிலை அல்லது வாழ்க்கை கேள்வியைச் சொல்லுங்கள்."
-            if language == "ta"
-            else "Vanakkam! I am your Thirukkural Well-being Voice Agent. Share how you are feeling or ask about any Kural."
-        )
-        local_reply = local_spoken
+        theme_key = intent or "greeting"
+        casual_lines = {
+            "thanks": (
+                "மிக்க நன்றி. சொல்லுங்கள், இன்று உங்கள் மனம் எப்படி இருக்கிறது?",
+                "Thank you. Tell me, how is your mind today?",
+            ),
+            "bye": (
+                "சரி, நன்றி. உங்கள் நாள் அமைதியாக அமையட்டும். மீண்டும் பேச விரும்பினால் வாங்க.",
+                "Take care, and may your day stay calm. Come back whenever you want to talk again.",
+            ),
+            "how_are_you": (
+                "நான் நன்றாக இருக்கிறேன். நீங்கள் எப்படி இருக்கிறீர்கள்?",
+                "I am well. How are you?",
+            ),
+            "identity": (
+                "நான் உங்கள் திருக்குறள் குரல் துணை. நீங்கள் சொல்வதைக் கேட்டு, குறளோடு பேசுவேன். இன்று என்ன பேசலாம்?",
+                "I am your Thirukkural voice companion. I listen to you and talk with a Kural. What shall we talk about today?",
+            ),
+            "greeting": (
+                "வணக்கம்! நான் கேட்கிறேன். இன்று எப்படி உணர்கிறீர்கள்?",
+                "Vanakkam! I am listening. How do you feel today?",
+            ),
+        }
+        ta_line, en_line = casual_lines.get(theme_key, casual_lines["greeting"])
+        tracks = spoken_tracks(ta_line, en_line)
+        local_reply = ta_line if requested == "ta" else en_line
     else:
-        wb = build_local_wellbeing_response(KB, cleaned)
-        kurals = wb["kurals"][:2]
+        wb = build_local_wellbeing_response(
+            KB, cleaned, history_topics_ta=user_topics
+        )
+        kurals = wb["kurals"][:2] if wants_kural else []
         theme_key = wb["theme"]
-        if language == "en":
-            k0 = kurals[0]
-            local_spoken = (
-                f"For {wb['title_en']}, Kural {k0['id']} teaches: {k0['english_text']} "
-                f"{wb['practice_en']}"
-            )
-        else:
-            local_spoken = wb["tamil_speech"]
-        local_reply = wb["reply"]
+        tracks = dict(wb["spoken_tracks"])
+        local_reply = wb["reply"] if (requested == "ta" or kurals) else tracks["en"]
 
-    api_key = os.environ.get("GROQ_API_KEY")
-    ollama_model = os.environ.get("OLLAMA_MODEL", "").strip()
-
-    if (api_key and Groq is not None) or ollama_model:
-        lang_instruction = (
-            "Respond in natural, warm, spoken Tamil (தமிழ்) only, quoting one verified Tamil couplet smoothly."
-            if language == "ta"
-            else (
-                "Respond in warm, natural spoken English (with brief Tamil Kural citation)."
-                if language == "en"
-                else "Respond warmly in Tamil followed by a brief English summary."
-            )
-        )
-        context_blocks = "\n".join(
-            f"Kural #{k['id']} ({k['chapter_name_ta']} / {k['chapter_name']}): "
-            f"{k['tamil_line_1']} {k['tamil_line_2']} — {k['english_text']}"
-            for k in kurals
-        )
-        system_prompt = (
-            "You are Thiruvalluvar Voice Agent, a compassionate, live conversational well-being guide "
-            "grounded strictly in the Thirukkural.\n"
-            f"- {lang_instruction}\n"
-            "- Keep your answer concise and conversational (2 to 4 short sentences) so it sounds natural when spoken aloud.\n"
-            "- Do NOT use markdown bullets, asterisks, headings, or tables.\n"
-            "- Never invent Kural numbers or lines outside the Verified Kurals below.\n"
-            + (f"\nVerified Kurals:\n{context_blocks}" if context_blocks else "\nNo Kural needed for a greeting.")
-        )
-        msgs: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
-        for turn in history[-6:]:
-            role = turn.get("role", "")
-            content = str(turn.get("content", "")).strip()
-            if role in ("user", "assistant") and content:
-                msgs.append({"role": role, "content": content[:400]})
-        msgs.append({"role": "user", "content": cleaned})
-
-        if api_key and Groq is not None:
-            model = os.environ.get("GROQ_CHAT_MODEL") or os.environ.get("MODEL", DEFAULT_CHAT_MODEL)
-            if model.startswith("groq/"):
-                model = model[len("groq/"):]
-            try:
-                client = Groq(api_key=api_key)
-                completion = client.chat.completions.create(
-                    model=model,
-                    messages=msgs,
-                    max_tokens=600,
-                    temperature=0.45,
-                )
-                llm_text = (completion.choices[0].message.content or "").strip()
-                if llm_text:
-                    spoken = _strip_markdown_for_speech(llm_text)
-                    return {
-                        "reply": llm_text,
-                        "spoken_reply": spoken,
-                        "spoken_lang": "en-IN" if language == "en" else "ta-IN",
-                        "kurals": kurals,
-                        "theme": theme_key,
-                        "model": model,
-                    }
-            except Exception:
-                pass
-        elif ollama_model:
-            try:
-                import requests
-
-                ollama_url = os.environ.get("OLLAMA_URL", "http://localhost:11434/api/chat")
-                r = requests.post(
-                    ollama_url,
-                    json={"model": ollama_model, "messages": msgs, "stream": False},
-                    timeout=30,
-                )
-                if r.status_code == 200:
-                    llm_text = str(r.json().get("message", {}).get("content", "")).strip()
-                    if llm_text:
-                        return {
-                            "reply": llm_text,
-                            "spoken_reply": _strip_markdown_for_speech(llm_text),
-                            "spoken_lang": "en-IN" if language == "en" else "ta-IN",
-                            "kurals": kurals,
-                            "theme": theme_key,
-                            "model": f"ollama/{ollama_model}",
-                        }
-            except Exception:
-                pass
-
-    return {
-        "reply": local_reply,
-        "spoken_reply": _strip_markdown_for_speech(local_spoken),
-        "spoken_lang": "en-IN" if language == "en" else "ta-IN",
-        "kurals": kurals,
-        "theme": theme_key,
-        "model": "local-open-corpus",
+    # Guard the pure-Tamil track: nothing Latin or numeric may reach the pure-Tamil track.
+    tracks = {
+        "ta": pure_tamil_speech(tracks.get("ta", "")),
+        "en": re.sub(r"\s+", " ", str(tracks.get("en", ""))).strip(),
     }
+
+    def voice_payload(
+        reply_text: str,
+        model_name: str,
+        spoken_override: dict[str, str] | None = None,
+        used_kurals: list[dict[str, Any]] | None = None,
+        steps: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Reply text plus pure tracks and bilingual speech for natural multi-voice playback."""
+        final_kurals = used_kurals if used_kurals is not None else kurals
+        model_spoken = _strip_markdown_for_speech(reply_text)
+        if spoken_override is not None:
+            spoken_map = dict(spoken_override)
+            bilingual_spoken = spoken_map[requested]
+        else:
+            bilingual_spoken = model_spoken or tracks[requested]
+            if requested == "en":
+                spoken_map = {"ta": tracks["ta"], "en": model_spoken or tracks["en"]}
+            else:
+                tamil_only = pure_tamil_speech(model_spoken)
+                spoken_map = {
+                    "ta": tamil_only if has_tamil_script(tamil_only) else tracks["ta"],
+                    "en": tracks["en"],
+                }
+        spoken_map = {
+            "ta": pure_tamil_speech(spoken_map.get("ta", "")),
+            "en": re.sub(r"\s+", " ", str(spoken_map.get("en", ""))).strip(),
+        }
+        _ta_sents = re.split(r"(?<=[.!?])\s+", spoken_map["ta"])
+        if len(_ta_sents) > 5:
+            spoken_map["ta"] = " ".join(_ta_sents[:2] + _ta_sents[-2:]).strip()
+        if len(spoken_map["ta"]) > 650:
+            _cut = spoken_map["ta"][:650].rsplit(" ", 1)[0].rstrip(" ,;")
+            spoken_map["ta"] = _cut + "."
+
+        chosen_reply = spoken_map[requested]
+        if is_bilingual_mode and bilingual_spoken:
+            chosen_reply = bilingual_spoken
+
+        return {
+            "reply": reply_text,
+            "spoken_reply": chosen_reply,
+            "spoken_bilingual": bilingual_spoken or chosen_reply,
+            "spoken_lang": "en-IN" if requested == "en" else "ta-IN",
+            "spoken_tracks": spoken_map,
+            "kurals": final_kurals,
+            "theme": theme_key,
+            "model": model_name,
+            "agent_steps": steps or ([f"grounded: #{k['id']}" for k in final_kurals] if final_kurals else ["conversational"]),
+        }
+
+    if casual or not has_llm:
+        return voice_payload(local_reply, "local-open-corpus", spoken_override=tracks)
+
+    lang_instruction = (
+        "Speak in natural, everyday spoken Tamil (தமிழ்). Use clear Tamil words where natural; if a modern English word is needed, keep it brief."
+        if requested == "ta" and not is_bilingual_mode
+        else (
+            "Speak in warm, natural English, keeping any Tamil Kural in its English meaning."
+            if requested == "en" and not is_bilingual_mode
+            else "Respond in the same language (Tamil, English, or natural bilingual Tamil+English) that the user used."
+        )
+    )
+    context_blocks = "\n".join(
+        f"Kural #{k['id']} ({k['chapter_name_ta']} / {k['chapter_name']}): "
+        f"{k['tamil_line_1']} {k['tamil_line_2']} — {k['english_text']}"
+        for k in kurals
+    )
+    allow_tools = wants_kural
+    tool_instruction = (
+        "- You have corpus tools (`get_kural_by_id`, `get_chapter_kurals`, `search_kurals`, `get_random_kural`). "
+        "Use them ONLY when the user asks for a Kural, chapter, or quote.\n"
+        if allow_tools
+        else ""
+    )
+    system_prompt = (
+        "You are Thiruvalluvar Voice Agent, a warm, unhurried well-being companion "
+        "grounded strictly in the Thirukkural.\n"
+        f"- {lang_instruction}\n"
+        + tool_instruction +
+        "- Talk like a real person in a short conversation, not a lecture.\n"
+        "- First acknowledge the user's own topic in your own words so they feel heard.\n"
+        "- Reply in 2 to 4 SHORT spoken sentences only (about 35-65 words). "
+        "One idea per sentence.\n"
+        "- STRICT KURAL GATE: share a Kural ONLY if the user explicitly asks for one (says kural/Kural number/chapter/Tamil word for Kural). "
+        "Otherwise give NO Kural at all — no number, no couplet, no meaning, no 'Valluvar says'. Talk warmly like a supportive friend.\n"
+        "- Remember the conversation history: if the user says yes/continue, "
+        "continue the SAME topic. Never restart with a greeting.\n"
+        "- End with ONE short, easy question.\n"
+        "- Write for the ear: no markdown, bullets, headings, emojis, brackets, or hash signs.\n"
+        "- Do not present any breathing or practice step as if it comes from a Kural "
+        "unless a Verified Kural below says so.\n"
+        "- If the user sounds distressed, lead with empathy, encourage them to talk to "
+        "someone they trust, and never present yourself as a doctor or emergency service.\n"
+        "- Never invent Kural numbers or lines outside the Verified Kurals below.\n"
+        + (f"\nVerified Kurals:\n{context_blocks}" if context_blocks else "\nNo Kural needed unless the user asks for one.")
+    )
+    msgs: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
+    for turn in history[-6:]:
+        role = turn.get("role", "")
+        content = str(turn.get("content", "")).strip()
+        if role in ("user", "assistant") and content:
+            msgs.append({"role": role, "content": content[:400]})
+    msgs.append({"role": "user", "content": cleaned})
+
+    if api_key and Groq is not None:
+        model = os.environ.get("GROQ_CHAT_MODEL") or os.environ.get("MODEL", DEFAULT_CHAT_MODEL)
+        if model.startswith("groq/"):
+            model = model[len("groq/"):]
+        try:
+            client = Groq(api_key=api_key)
+            llm_text, final_kurals, steps = _run_groq_agentic(
+                client,
+                model,
+                msgs,
+                max_tokens=512,
+                temperature=0.55,
+                allow_tools=allow_tools,
+                initial_kurals=kurals,
+            )
+            if llm_text:
+                if requested == "ta" and not is_bilingual_mode and has_tamil_script(cleaned) and not has_tamil_script(llm_text):
+                    return voice_payload(local_reply, "local-open-corpus", spoken_override=tracks)
+                return voice_payload(
+                    llm_text,
+                    model,
+                    used_kurals=final_kurals[:2] if wants_kural else [],
+                    steps=steps,
+                )
+        except Exception:
+            pass
+    elif ollama_model:
+        try:
+            import requests
+
+            ollama_url = os.environ.get("OLLAMA_URL", "http://localhost:11434/api/chat")
+            r = requests.post(
+                ollama_url,
+                json={"model": ollama_model, "messages": msgs, "stream": False},
+                timeout=30,
+            )
+            if r.status_code == 200:
+                llm_text = str(r.json().get("message", {}).get("content", "")).strip()
+                if llm_text:
+                    return voice_payload(llm_text, f"ollama/{ollama_model}")
+        except Exception:
+            pass
+
+    return voice_payload(local_reply, "local-open-corpus", spoken_override=tracks)
 
 
 class ThirukkuralPreviewHandler(BaseHTTPRequestHandler):
@@ -498,6 +1050,17 @@ class ThirukkuralPreviewHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _send_wav(self, wav_path: Path, engine: str) -> None:
+        raw = wav_path.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "audio/wav")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-TTS-Engine", engine[:120])
+        self.send_header("X-TTS-Voice", "female")
+        self.end_headers()
+        self.wfile.write(raw)
+
     def _send_static(self, rel_path: str) -> None:
         clean_rel = "index.html" if rel_path in ("", "/") else rel_path.lstrip("/")
         candidate = (STATIC_DIR / clean_rel).resolve()
@@ -512,6 +1075,7 @@ class ThirukkuralPreviewHandler(BaseHTTPRequestHandler):
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-cache, must-revalidate")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(raw)
@@ -534,9 +1098,12 @@ class ThirukkuralPreviewHandler(BaseHTTPRequestHandler):
             raw_body = self._read_body(max_bytes=6 * 1024 * 1024)
             if raw_body is None:
                 return
+            qs_post = parse_qs(parsed.query)
             ctype = (self.headers.get("Content-Type") or "").lower()
-            language = "ta"
-            decoder = "rnnt"
+            language = str((qs_post.get("language") or ["ta"])[0]).strip() or "ta"
+            if language.startswith("bi") or language == "auto":
+                language = "ta"
+            decoder = str((qs_post.get("decoder") or ["rnnt"])[0]).strip() or "rnnt"
             wav_bytes: bytes | None = None
             if "application/json" in ctype:
                 try:
@@ -545,8 +1112,8 @@ class ThirukkuralPreviewHandler(BaseHTTPRequestHandler):
                     if "," in b64:
                         b64 = b64.split(",", 1)[1]
                     wav_bytes = base64.b64decode(b64)
-                    language = str(payload.get("language", "ta")).strip() or "ta"
-                    decoder = str(payload.get("decoder", "rnnt")).strip() or "rnnt"
+                    language = str(payload.get("language", language)).strip() or language
+                    decoder = str(payload.get("decoder", decoder)).strip() or decoder
                 except Exception:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid audio_base64 JSON payload."})
                     return
@@ -568,6 +1135,47 @@ class ThirukkuralPreviewHandler(BaseHTTPRequestHandler):
                 self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)})
             except Exception as exc:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": f"Audio transcription failed: {exc}"})
+            finally:
+                if tmp_path is not None and tmp_path.exists():
+                    tmp_path.unlink(missing_ok=True)
+            return
+
+        if parsed.path == "/api/voice/tts":
+            raw_body = self._read_body(max_bytes=32768)
+            if raw_body is None:
+                return
+            try:
+                payload = json.loads(raw_body.decode("utf-8"))
+            except Exception:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON body."})
+                return
+            text = str(payload.get("text", "")).strip()
+            if not text:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Provide text to speak."})
+                return
+            if len(text) > 1200:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Text exceeds 1200 characters."})
+                return
+            engine = str(payload.get("engine", "")).strip() or None
+
+            from crewai_app import tts as female_tts
+
+            tmp_path: Path | None = None
+            try:
+                fd, tmp_name = tempfile.mkstemp(suffix=".wav")
+                os.close(fd)
+                tmp_path = Path(tmp_name)
+                meta = female_tts.synthesize_tamil_female(text, tmp_path, engine=engine)
+                self._send_wav(tmp_path, str(meta.get("engine", "tamil-female")))
+            except ValueError as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            except RuntimeError as exc:
+                self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": str(exc)})
+            except Exception as exc:
+                self._send_json(
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    {"error": f"Tamil female TTS failed: {exc}"},
+                )
             finally:
                 if tmp_path is not None and tmp_path.exists():
                     tmp_path.unlink(missing_ok=True)
@@ -626,6 +1234,139 @@ class ThirukkuralPreviewHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, result)
             return
 
+        if parsed.path == "/api/chat/stream":
+            raw_body = self._read_body(max_bytes=32768)
+            if raw_body is None:
+                return
+            try:
+                payload = json.loads(raw_body.decode("utf-8"))
+            except Exception:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON body."})
+                return
+
+            message = str(payload.get("message", "")).strip()
+            if not message:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Please enter a question."})
+                return
+            if len(message) > MAX_CHAT_MESSAGE_CHARS:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST,
+                    {"error": f"Message exceeds maximum length of {MAX_CHAT_MESSAGE_CHARS} characters."},
+                )
+                return
+
+            history = payload.get("history") if isinstance(payload.get("history"), list) else []
+            kurals = select_relevant_kurals(message, limit=3) if user_wants_kural(message) else []
+
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "close")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+            self.close_connection = True
+
+            def send_event(obj: Any) -> None:
+                try:
+                    self.wfile.write(("data: " + json.dumps(obj, ensure_ascii=False) + "\n\n").encode("utf-8"))
+                    self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
+            api_key = os.environ.get("GROQ_API_KEY")
+            try:
+                if not api_key or Groq is None:
+                    result = generate_local_chat_reply(message, kurals)
+                    reply_text = result["reply"]
+                    for token in reply_text.split(" "):
+                        send_event({"delta": token + " "})
+                        time.sleep(0.012)
+                    send_event({
+                        "done": True,
+                        "reply": reply_text,
+                        "kurals": kurals,
+                        "model": result.get("model", "local-open-corpus"),
+                        "agent_steps": result.get("agent_steps", []),
+                    })
+                    return
+
+                model = os.environ.get("GROQ_CHAT_MODEL") or os.environ.get("MODEL", DEFAULT_CHAT_MODEL)
+                if model.startswith("groq/"):
+                    model = model[len("groq/"):]
+
+                wants_kural = user_wants_kural(message)
+                # When Kural/chapter tools can help, run the agentic loop and stream out the final grounded answer.
+                if wants_kural and not is_casual_message(message):
+                    result = generate_chat_reply(message, history)
+                    reply_text = result["reply"]
+                    for token in reply_text.split(" "):
+                        send_event({"delta": token + " "})
+                        time.sleep(0.01)
+                    send_event({
+                        "done": True,
+                        "reply": reply_text,
+                        "kurals": result.get("kurals", kurals),
+                        "model": result.get("model", model),
+                        "agent_steps": result.get("agent_steps", []),
+                    })
+                    return
+
+                system_prompt = build_system_prompt(kurals)
+                msgs: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
+                for turn in history[-6:]:
+                    role = turn.get("role", "")
+                    content = str(turn.get("content", "")).strip()
+                    if role in ("user", "assistant") and content:
+                        msgs.append({"role": role, "content": content[:500]})
+                msgs.append({"role": "user", "content": message})
+
+                client = Groq(api_key=api_key)
+                completion = client.chat.completions.create(
+                    model=model,
+                    messages=msgs,
+                    max_tokens=1400,
+                    temperature=0.4,
+                    stream=True,
+                )
+                full_text = ""
+                for chunk in completion:
+                    try:
+                        delta = chunk.choices[0].delta.content
+                    except Exception:
+                        delta = None
+                    if delta:
+                        full_text += delta
+                        send_event({"delta": delta})
+                if not full_text.strip():
+                    if kurals:
+                        full_text = (
+                            f"Based on Kural #{kurals[0]['id']} ({kurals[0]['chapter_name']}): "
+                            f"{kurals[0]['english_text']}"
+                        )
+                    else:
+                        full_text = "Vanakkam! Ask me about any life topic or Kural number (1-1330), and I will share relevant Kurals and their meaning."
+                    send_event({"delta": full_text})
+                send_event({
+                    "done": True,
+                    "reply": full_text.strip(),
+                    "kurals": kurals,
+                    "model": model,
+                    "agent_steps": ["conversational"],
+                })
+            except Exception:
+                # Never leave the chat stuck in error if Groq fails mid-stream; serve local grounded reply.
+                result = generate_local_chat_reply(message, kurals)
+                reply_text = result["reply"]
+                send_event({"delta": reply_text})
+                send_event({
+                    "done": True,
+                    "reply": reply_text,
+                    "kurals": kurals,
+                    "model": result.get("model", "local-open-corpus"),
+                    "agent_steps": result.get("agent_steps", []),
+                })
+            return
+
         if parsed.path != "/api/chat":
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "API endpoint not found."})
             return
@@ -665,6 +1406,12 @@ class ThirukkuralPreviewHandler(BaseHTTPRequestHandler):
         path = parsed.path
         qs = parse_qs(parsed.query)
 
+        if path == "/api/voice/tts/status":
+            from crewai_app import tts as female_tts
+
+            self._send_json(HTTPStatus.OK, female_tts.tts_engine_status())
+            return
+
         if path == "/api/facts":
             self._send_json(HTTPStatus.OK, FACTS_CACHE)
             return
@@ -678,6 +1425,17 @@ class ThirukkuralPreviewHandler(BaseHTTPRequestHandler):
                     "chapters_count": len(DATASET["chapters"]),
                     "books_count": len(DATASET["books"]),
                     "iyals_count": len(DATASET["iyals"]),
+                    # Parity with the Rust production server: the browser
+                    # capability check reads this list before showing buttons.
+                    "features": [
+                        "health", "kurals", "search", "chapters", "values",
+                        "facts", "wellbeing", "chat", "chat_stream",
+                        "voice_agent", "voice_tts", "voice_transcribe",
+                        "local_chat",
+                    ]
+                    + (["groq_chat"] if os.environ.get("GROQ_API_KEY") else []),
+                    "groq_configured": bool(os.environ.get("GROQ_API_KEY")),
+                    "server_tts_available": True,
                 },
             )
             return
@@ -780,11 +1538,29 @@ class ThirukkuralPreviewHandler(BaseHTTPRequestHandler):
         self._send_static(path)
 
 
+def warm_tts_voice() -> None:
+    """Load the Piper Tamil female voice in the background so the first reply is not delayed."""
+    try:
+        from crewai_app import tts as female_tts
+
+        onnx_path, config_path = female_tts.piper_voice_paths()
+        if not (onnx_path.is_file() and config_path.is_file()):
+            return
+        info = female_tts.warm_voice()
+        if info.get("engine"):
+            print(f"Tamil female voice ready ({info['engine']}) in {info['seconds']}s")
+        else:
+            print(f"Tamil voice warm-up skipped: {info.get('errors')}")
+    except Exception as exc:  # never block the preview server on optional TTS
+        print(f"Tamil voice warm-up skipped: {exc}")
+
+
 def main() -> None:
     port = int(os.environ.get("PORT", "3000"))
     server = ThreadingHTTPServer(("0.0.0.0", port), ThirukkuralPreviewHandler)
     print(f"Loaded {len(DATASET['kurals'])} kurals from {DATA_PATH}")
     print(f"Thirukkural preview server listening on http://localhost:{port}")
+    threading.Thread(target=warm_tts_voice, daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

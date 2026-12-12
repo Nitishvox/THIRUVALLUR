@@ -331,41 +331,22 @@ def transcribe_with_indicconformer(
 def synthesize_with_indic_parler(
     text: str,
     output_path: Path,
-    description: str = DEFAULT_INDIC_PARLER_DESC,
+    description: str | None = None,
     model_id: str | None = None,
 ) -> Path:
-    """Generate open-source Tamil/English WAV speech via AI4Bharat `indic-parler-tts`."""
-    spoken_text = clean_text_for_tts(text, max_chars=900)
-    if not spoken_text:
-        raise ValueError("Cannot synthesize empty text.")
+    """Generate Tamil female WAV speech via AI4Bharat `indic-parler-tts` (Jaya).
 
-    try:
-        import numpy as np
-        import torch
-        from parler_tts import ParlerTTSForConditionalGeneration
-        from scipy.io import wavfile
-        from transformers import AutoTokenizer
-    except ImportError as exc:
-        raise RuntimeError(
-            "AI4Bharat Indic Parler-TTS requires `torch`, `transformers`, `scipy`, and `parler-tts` "
-            "(pip install git+https://github.com/huggingface/parler-tts.git)."
-        ) from exc
+    Delegates to `crewai_app.tts`, which uses the description tokenizer that the
+    Indic Parler-TTS model card requires for the voice caption.
+    """
+    from crewai_app.tts import synthesize_with_indic_parler as _synthesize
 
-    target_model = model_id or os.environ.get("INDIC_PARLER_TTS_MODEL", DEFAULT_INDIC_PARLER_TTS_MODEL)
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    model = ParlerTTSForConditionalGeneration.from_pretrained(target_model).to(device)
-    tokenizer = AutoTokenizer.from_pretrained(target_model)
-
-    input_ids = tokenizer(description, return_tensors="pt").input_ids.to(device)
-    prompt_input_ids = tokenizer(spoken_text, return_tensors="pt").input_ids.to(device)
-
-    with torch.no_grad():
-        generation = model.generate(input_ids=input_ids, prompt_input_ids=prompt_input_ids)
-
-    audio_arr = generation.cpu().numpy().squeeze()
-    pcm16 = (np.clip(audio_arr, -1.0, 1.0) * 32767.0).astype(np.int16)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    wavfile.write(str(output_path), model.config.sampling_rate, pcm16)
+    _synthesize(
+        text,
+        output_path,
+        description=description or DEFAULT_INDIC_PARLER_DESC,
+        model_id=model_id,
+    )
     return output_path
 
 

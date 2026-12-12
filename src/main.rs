@@ -8,13 +8,16 @@ use std::{
 };
 
 use axum::{
+    body::Body,
     extract::{Path, Query, Request, State},
     http::{header, StatusCode},
     middleware::{self, Next},
+    response::sse::{Event as SseEvent, Sse},
     response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
+use futures_util::{stream::BoxStream, StreamExt};
 use rand::seq::SliceRandom;
 use serde::{Deserialize, Serialize};
 use tower_http::services::{ServeDir, ServeFile};
@@ -118,6 +121,10 @@ pub struct AppState {
     pub http_client: reqwest::Client,
     pub groq_api_key: Option<String>,
     pub groq_chat_model: String,
+    pub piper_bin: Option<PathBuf>,
+    pub piper_model: PathBuf,
+    pub piper_config: PathBuf,
+    pub piper_voice_name: String,
 }
 
 fn load_dotenv_file(path: &FsPath) {
@@ -175,6 +182,26 @@ impl AppState {
             .unwrap_or(&raw_model)
             .to_string();
 
+        let piper_bin = env::var("PIPER_BIN")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from);
+        let piper_model = PathBuf::from(
+            env::var("PIPER_MODEL")
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "voice/ta_IN-HemaLatha-medium.onnx".to_string()),
+        );
+        let piper_config = env::var("PIPER_CONFIG")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                PathBuf::from(format!("{}.json", piper_model.display()))
+            });
+        let piper_voice_name = env::var("PIPER_TAMIL_VOICE")
+            .unwrap_or_else(|_| "ta_IN-HemaLatha-medium".to_string());
+
         Ok(Self {
             metadata: parsed.metadata,
             books: parsed.books,
@@ -185,7 +212,37 @@ impl AppState {
             http_client: reqwest::Client::new(),
             groq_api_key,
             groq_chat_model,
+            piper_bin,
+            piper_model,
+            piper_config,
+            piper_voice_name,
         })
+    }
+
+    /// True only when the native Piper binary AND the Tamil female voice files exist.
+    pub fn piper_ready(&self) -> bool {
+        let bin_ok = self.piper_bin.as_ref().map(|b| b.is_file()).unwrap_or(false);
+        bin_ok && self.piper_model.is_file() && self.piper_config.is_file()
+    }
+
+    /// Features the browser capability check may rely on. Keep this list honest:
+    /// a feature is listed only when this Rust server can really serve it.
+    pub fn server_features(&self) -> Vec<String> {
+        let mut features: Vec<String> = [
+            "health", "kurals", "search", "chapters", "values", "facts",
+            "wellbeing", "chat", "chat_stream", "voice_agent", "local_chat",
+        ].iter().map(|s| s.to_string()).collect();
+        if self.groq_api_key.is_some() {
+            features.push("groq_chat".to_string());
+        }
+        if self.piper_ready() {
+            features.push("voice_tts".to_string());
+            features.push("piper_tts".to_string());
+        }
+        // NOTE: "voice_transcribe" is deliberately NOT listed here. WAV
+        // transcription (IndicConformer) is a local dev-preview feature; the
+        // production server answers 503 and the browser hides those buttons.
+        features
     }
 
     pub fn is_casual_message(message: &str) -> bool {
@@ -242,18 +299,16 @@ impl AppState {
         let mut selected = Vec::new();
         let mut seen = HashSet::new();
 
-        // Check for explicit numbers when user mentions a kural number
-        for token in message.split(|c: char| !c.is_ascii_digit()) {
-            if token.is_empty() {
-                continue;
-            }
-            if let Ok(kid) = token.parse::<u16>() {
-                if (1..=1330).contains(&kid) && seen.insert(kid) {
-                    if let Some(&idx) = self.kurals_by_id.get(&kid) {
-                        selected.push(self.kurals[idx].clone());
-                        if selected.len() >= limit {
-                            return selected;
-                        }
+        // Only treat a number as a Kural ID when it is clearly requested
+        // ("kural 621", "குறள் 621", "#621", or a bare number message).
+        let lowered = message.to_lowercase();
+        let explicit_ids = extract_explicit_kural_ids(&lowered);
+        for kid in explicit_ids {
+            if seen.insert(kid) {
+                if let Some(&idx) = self.kurals_by_id.get(&kid) {
+                    selected.push(self.kurals[idx].clone());
+                    if selected.len() >= limit {
+                        return selected;
                     }
                 }
             }
@@ -373,6 +428,9 @@ struct HealthResponse {
     chapters_count: usize,
     books_count: usize,
     iyals_count: usize,
+    features: Vec<String>,
+    groq_configured: bool,
+    server_tts_available: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -446,6 +504,8 @@ struct GroqChatPayload {
     messages: Vec<GroqMessage>,
     max_tokens: u32,
     temperature: f32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    stream: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -470,6 +530,9 @@ async fn health(State(state): State<Arc<AppState>>) -> Json<HealthResponse> {
         chapters_count: state.chapters.len(),
         books_count: state.books.len(),
         iyals_count: state.iyals.len(),
+        features: state.server_features(),
+        groq_configured: state.groq_api_key.is_some(),
+        server_tts_available: state.piper_ready(),
     })
 }
 
@@ -737,24 +800,30 @@ async fn wellbeing_guide(
         ),
     };
 
-    let mut kurals: Vec<Kural> = if detected.is_some() || query.is_empty() {
+    // Hard gate: Kurals only when the user explicitly asks for one, or an
+    // explicit theme is passed. A plain feeling never gets Kurals.
+    let wants_kural = user_wants_kural(&query) || theme.is_some();
+    let mut kurals: Vec<Kural> = if !wants_kural {
+        Vec::new()
+    } else if detected.is_some() || query.is_empty() {
         ids.iter().filter_map(|id| state.kurals_by_id.get(id).map(|&idx| state.kurals[idx].clone())).collect()
     } else {
-        let found = state.select_relevant_kurals(&query, 3);
-        if found.is_empty() {
-            ids.iter().filter_map(|id| state.kurals_by_id.get(id).map(|&idx| state.kurals[idx].clone())).collect()
-        } else {
-            found
-        }
+        state.select_relevant_kurals(&query, 3)
     };
-    if kurals.is_empty() {
-        kurals.push(state.kurals[0].clone());
-    }
 
     let bullets_ta = kurals.iter().map(|k| format!("குறள் {} ({}): {} {}", k.id, k.chapter_name_ta, k.tamil_line_1, k.tamil_line_2)).collect::<Vec<_>>().join(" ");
     let bullets_en = kurals.iter().map(|k| format!("- **Kural #{}** (*{}* · {}): {}", k.id, k.chapter_name, k.chapter_name_ta, k.english_text)).collect::<Vec<_>>().join("\n");
-    let tamil_speech = format!("வணக்கம். {} குறித்த திருவள்ளுவர் வழிகாட்டுதல். {} நடைமுறைப் பயிற்சி: {}", title_ta, bullets_ta, practice_ta);
-    let reply = format!("### {} · {}\n\n{}\n\n**தமிழ் பயிற்சி (Tamil Practice):** {}\n\n**Practical Step:** {}", title_ta, title_en, bullets_en, practice_ta, practice_en);
+    let (tamil_speech, reply) = if kurals.is_empty() {
+        (
+            "வணக்கம். நீங்கள் சொன்னதைக் கேட்டேன். மனதில் உள்ளதை மெதுவாகச் சொல்லுங்கள். இப்போது எப்படி உணர்கிறீர்கள்?".to_string(),
+            "வணக்கம். நீங்கள் சொன்னதைக் கேட்டேன். மனதில் உள்ளதை மெதுவாகச் சொல்லுங்கள். குறள் வேண்டுமானால் கேளுங்கள்.".to_string(),
+        )
+    } else {
+        (
+            format!("வணக்கம். நீங்கள் சொன்னதைக் கேட்டேன். {} பற்றி வள்ளுவர் சொல்கிறார்: {} ஒரு சிறிய பயிற்சி: {} இப்போது எப்படி உணர்கிறீர்கள்?", title_ta, bullets_ta, practice_ta),
+            format!("### {} · {}\n\n{}\n\n**தமிழ் பயிற்சி (Tamil Practice):** {}\n\n**Practical Step:** {}", title_ta, title_en, bullets_en, practice_ta, practice_en),
+        )
+    };
 
     Ok(Json(serde_json::json!({
         "theme": detected.unwrap_or("calm"),
@@ -769,39 +838,62 @@ async fn wellbeing_guide(
     })))
 }
 
-async fn chat_with_kural(
-    State(state): State<Arc<AppState>>,
-    Json(req): Json<ChatRequest>,
-) -> Result<Json<ChatResponse>, ApiError> {
-    let message = req.message.trim().to_string();
-    if message.is_empty() {
-        return Err(ApiError::bad_request("Please enter a question."));
+/// Local template reply: the last rung of the fallback ladder.
+/// Used when GROQ_API_KEY is missing or Groq fails, so the user never gets silence.
+/// Kural gate: Kurals are given ONLY when the user explicitly asks for one
+/// ("kural 305", "give me a kural", the Tamil word for Kural). Feelings,
+/// stress, anger and normal talk must never receive a Kural unsolicited.
+fn user_wants_kural(message: &str) -> bool {
+    if !extract_explicit_kural_ids(&message.to_lowercase()).is_empty() {
+        return true;
     }
-    if message.chars().count() > MAX_CHAT_MESSAGE_CHARS {
-        return Err(ApiError::bad_request(format!(
-            "Message exceeds maximum length of {MAX_CHAT_MESSAGE_CHARS} characters."
-        )));
-    }
+    let low = message.to_lowercase();
+    const WORDS: &[&str] = &[
+        "kural", "kurals", "thirukkural", "couplet", "valluvar says",
+        "\u{0B95}\u{0BC1}\u{0BB1}\u{0BB3}\u{0BCD}",
+        "\u{0BA4}\u{0BBF}\u{0BB0}\u{0BC1}\u{0B95}\u{0BCD}\u{0B95}\u{0BC1}\u{0BB1}\u{0BB3}\u{0BCD}",
+        "\u{0BB5}\u{0BB3}\u{0BCD}\u{0BB3}\u{0BC1}\u{0BB5}\u{0BB0}\u{0BCD}",
+    ];
+    WORDS.iter().any(|w| low.contains(w))
+}
 
-    let kurals = state.select_relevant_kurals(&message, 3);
-    let Some(api_key) = state.groq_api_key.as_ref() else {
-        let reply = if kurals.is_empty() {
-            "Vanakkam! வணக்கம்! Running in Free Local Open-Source Mode. Ask about stress, anger, health, gratitude, friendship, or any Kural number (1–1330).".to_string()
+fn local_chat_reply_text(message: &str, kurals: &[Kural]) -> String {
+    // Greeting / small talk (same rule as the Python preview).
+    if AppState::is_casual_message(message) {
+        return "Vanakkam! \u{0BB5}\u{0BA3}\u{0B83}\u{0B95}\u{0BCD}\u{0B95}\u{0BAE}\u{0BCD}! How can I help you today?\n\nYou can ask about stress, anger, health, gratitude, friendship, or any Kural number from 1 to 1330.".to_string();
+    }
+    if kurals.is_empty() && !user_wants_kural(message) {
+        // Normal talk: listen first. No Kural, no heading, no practice framing.
+        let has_tamil = message.chars().any(|c| ('\u{0B80}'..='\u{0BFF}').contains(&c));
+        return if has_tamil {
+            "\u{0BA8}\u{0BC0}\u{0B99}\u{0BCD}\u{0B95}\u{0BB3}\u{0BCD} \u{0B9A}\u{0BC6}\u{0BBE}\u{0BA9}\u{0BCD}\u{0BA9}\u{0BA4}\u{0BC8} \u{0B95}\u{0BC7}\u{0B9F}\u{0BCD}\u{0B9F}\u{0BC7}\u{0BA9}\u{0BCD}. \u{0B85}\u{0BA4}\u{0BC1} \u{0B89}\u{0B99}\u{0BCD}\u{0B95}\u{0BB3}\u{0BCD} \u{0BAE}\u{0BA9}\u{0BA4}\u{0BBF}\u{0BB2}\u{0BCD} \u{0B87}\u{0BB0}\u{0BC1}\u{0B95}\u{0BCD}\u{0B95}\u{0BBF}\u{0BB1}\u{0BA4}\u{0BC1}. \u{0B85}\u{0BA4}\u{0BC8} \u{0BAA}\u{0BB1}\u{0BCD}\u{0BB1}\u{0BBF} \u{0B87}\u{0BA9}\u{0BCD}\u{0BA9}\u{0BC1}\u{0BAE}\u{0BCD} \u{0B9A}\u{0BC6}\u{0BBE}\u{0BB2}\u{0BCD}\u{0BB2} \u{0BAE}\u{0BC1}\u{0B9F}\u{0BBF}\u{0BAF}\u{0BC1}\u{0BAE}\u{0BBE}? \u{0B95}\u{0BC1}\u{0BB1}\u{0BB3}\u{0BCD} \u{0BB5}\u{0BC7}\u{0BA3}\u{0BCD}\u{0B9F}\u{0BC1}\u{0BAE}\u{0BCD} \u{0BB5}\u{0BBF}\u{0BA9}\u{0BCD}\u{0BB0}\u{0BBE}\u{0BB2}\u{0BCD} \u{0B95}\u{0BC7}\u{0BB3}\u{0BCD}\u{0B95}\u{0BBE}\u{0BB3}\u{0B99}\u{0BCD}\u{0B95}\u{0BB3}\u{0BCD}.".to_string()
         } else {
-            let bullets = kurals
-                .iter()
-                .map(|k| format!("- **Kural #{}** (*{}* · {}): {}", k.id, k.chapter_name, k.chapter_name_ta, k.english_text))
-                .collect::<Vec<_>>()
-                .join("\n");
-            format!("Here is verified Thirukkural wisdom matching your query:\n\n{bullets}")
+            "I hear you. It is on your mind. Can you tell me more about that? If you want a Kural, just ask for one.".to_string()
         };
-        return Ok(Json(ChatResponse {
-            reply,
-            kurals,
-            model: "local-open-corpus".to_string(),
-        }));
-    };
-    let system_prompt = if kurals.is_empty() {
+    }
+    if kurals.is_empty() {
+        return "I could not find a Kural that matches that question.\n\nPlease try different words \u{2014} for example anger, stress, health, gratitude, friendship, leadership \u{2014} or ask for a specific Kural number from 1 to 1330. If you only want to talk, tell me what is on your mind \u{2014} I will listen, and give a Kural only when you ask for one.".to_string();
+    }
+    let lead = &kurals[0];
+    let mut out = format!(
+        "Based on Kural #{} ({} \u{00B7} {}):\n{}",
+        lead.id, lead.chapter_name, lead.chapter_name_ta, lead.english_text
+    );
+    if kurals.len() > 1 {
+        out.push_str("\n\nRelated Kurals:");
+        for k in &kurals[1..] {
+            out.push_str(&format!(
+                "\n- **Kural #{}** (*{}* \u{00B7} {}): {}",
+                k.id, k.chapter_name, k.chapter_name_ta, k.english_text
+            ));
+        }
+    }
+    out.push_str("\n\nTakeaway: read the Kural above once slowly, then choose one small action from it today. Tap \u{25B6} on the card to hear the Tamil recitation.");
+    out
+}
+
+fn chat_system_prompt(kurals: &[Kural]) -> String {
+    if kurals.is_empty() {
         "You are Thirukkural AI, a warm, concise assistant for the Thirukkural \
         (1,330 classical Tamil couplets across Virtue, Wealth, and Love).\n\n\
         Instructions:\n\
@@ -833,19 +925,25 @@ async fn chat_with_kural(
                - A direct, empathetic 1-2 sentence answer.\n\
                - Concise bullet points explaining how each cited Kural (#ID) applies.\n\
                - One clear practical takeaway.\n\
-            3. Keep formatting clean (short paragraphs and simple bullets, no markdown tables).\n\n\
+            3. Keep formatting clean (short paragraphs and simple bullets, no markdown tables).\n\
+            4. Reply in the same language the user used (Tamil script if they wrote Tamil, English if they wrote English).\n\n\
             Verified Kurals:\n{}",
             context_blocks.join("\n\n---\n\n")
         )
-    };
+    }
+}
 
+fn build_chat_messages(
+    kurals: &[Kural],
+    history: &[ChatHistoryItem],
+    message: &str,
+) -> Vec<GroqMessage> {
     let mut messages = vec![GroqMessage {
         role: "system".to_string(),
-        content: system_prompt,
+        content: chat_system_prompt(kurals),
     }];
-
-    let start_idx = req.history.len().saturating_sub(6);
-    for turn in &req.history[start_idx..] {
+    let start_idx = history.len().saturating_sub(6);
+    for turn in &history[start_idx..] {
         let content = turn.content.trim();
         if (turn.role == "user" || turn.role == "assistant") && !content.is_empty() {
             messages.push(GroqMessage {
@@ -856,16 +954,22 @@ async fn chat_with_kural(
     }
     messages.push(GroqMessage {
         role: "user".to_string(),
-        content: message,
+        content: message.to_string(),
     });
+    messages
+}
 
+/// One non-streaming Groq call via reqwest. Returns None on ANY failure so the
+/// caller can fall back to the local template reply (never a hidden crash).
+async fn groq_chat_once(state: &AppState, messages: Vec<GroqMessage>) -> Option<String> {
+    let api_key = state.groq_api_key.as_ref()?;
     let payload = GroqChatPayload {
         model: state.groq_chat_model.clone(),
         messages,
         max_tokens: 1400,
         temperature: 0.4,
+        stream: false,
     };
-
     let resp = state
         .http_client
         .post("https://api.groq.com/openai/v1/chat/completions")
@@ -873,42 +977,256 @@ async fn chat_with_kural(
         .json(&payload)
         .send()
         .await
-        .map_err(|_| ApiError::bad_gateway("Unable to reach Groq chat service right now."))?;
-
+        .ok()?;
     if !resp.status().is_success() {
-        return Err(ApiError::bad_gateway(
-            "Groq chat service returned an error response.",
-        ));
+        eprintln!("Groq chat returned HTTP {}; falling back to local reply", resp.status());
+        return None;
     }
-
-    let body: GroqChatResponse = resp
-        .json()
-        .await
-        .map_err(|_| ApiError::bad_gateway("Invalid response from Groq chat service."))?;
-
-    let reply_text = body
-        .choices
+    let body: GroqChatResponse = resp.json().await.ok()?;
+    body.choices
         .into_iter()
         .next()
         .and_then(|c| c.message.content)
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| {
-            if let Some(first) = kurals.first() {
-                format!(
-                    "Based on Kural #{} ({}): {}",
-                    first.id, first.chapter_name, first.english_text
-                )
-            } else {
-                "Vanakkam! Ask me about any life topic or Kural number (1-1330), and I will share relevant Kurals and their meaning.".to_string()
-            }
-        });
+}
 
+fn validate_chat_message(message: &str) -> Result<(), ApiError> {
+    if message.is_empty() {
+        return Err(ApiError::bad_request("Please enter a question."));
+    }
+    if message.chars().count() > MAX_CHAT_MESSAGE_CHARS {
+        return Err(ApiError::bad_request(format!(
+            "Message exceeds maximum length of {MAX_CHAT_MESSAGE_CHARS} characters."
+        )));
+    }
+    Ok(())
+}
+
+async fn chat_with_kural(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ChatRequest>,
+) -> Result<Json<ChatResponse>, ApiError> {
+    let message = req.message.trim().to_string();
+    validate_chat_message(&message)?;
+    let kurals = if user_wants_kural(&message) {
+        state.select_relevant_kurals(&message, 3)
+    } else {
+        Vec::new()
+    };
+
+    // Fallback ladder: Groq (when configured) -> local template reply.
+    // A Groq failure must never surface as silence or a 502 to the browser.
+    if state.groq_api_key.is_some() {
+        let messages = build_chat_messages(&kurals, &req.history, &message);
+        if let Some(reply_text) = groq_chat_once(&state, messages).await {
+            return Ok(Json(ChatResponse {
+                reply: reply_text,
+                kurals,
+                model: state.groq_chat_model.clone(),
+            }));
+        }
+        eprintln!("Groq chat failed; serving local template reply instead");
+    }
     Ok(Json(ChatResponse {
-        reply: reply_text,
+        reply: local_chat_reply_text(&message, &kurals),
         kurals,
-        model: state.groq_chat_model.clone(),
+        model: "local-open-corpus".to_string(),
     }))
+}
+
+type SseStream = BoxStream<'static, Result<SseEvent, std::convert::Infallible>>;
+
+fn sse_json(value: serde_json::Value) -> Result<SseEvent, std::convert::Infallible> {
+    Ok(SseEvent::default().data(serde_json::to_string(&value).unwrap_or_default()))
+}
+
+/// Stream a local template reply word-by-word (same SSE contract as Groq streaming).
+fn local_chat_stream(reply: String, kurals: Vec<Kural>, model: String) -> SseStream {
+    let tokens: Vec<String> = reply
+        .split_whitespace()
+        .map(|w| format!("{w} "))
+        .collect();
+    futures_util::stream::unfold(
+        (0usize, tokens, reply, kurals, model, false),
+        |(idx, tokens, full, kurals, model, done)| async move {
+            if done {
+                return None;
+            }
+            if idx < tokens.len() {
+                let delta = tokens[idx].clone();
+                Some((
+                    sse_json(serde_json::json!({ "delta": delta })),
+                    (idx + 1, tokens, full, kurals, model, false),
+                ))
+            } else {
+                Some((
+                    sse_json(serde_json::json!({
+                        "done": true, "reply": full, "kurals": kurals, "model": model
+                    })),
+                    (idx, tokens, full, kurals, model, true),
+                ))
+            }
+        },
+    )
+    .boxed()
+}
+
+#[derive(Debug, Deserialize)]
+struct GroqStreamDelta {
+    #[serde(default)]
+    content: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GroqStreamChoice {
+    #[serde(default)]
+    delta: Option<GroqStreamDelta>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GroqStreamChunk {
+    #[serde(default)]
+    choices: Vec<GroqStreamChoice>,
+}
+
+/// Stream Groq deltas through as SSE. On EOF/[DONE] emit the final done event.
+fn groq_chat_stream(
+    resp: reqwest::Response,
+    kurals: Vec<Kural>,
+    model: String,
+) -> SseStream {
+    let byte_stream = Box::pin(resp.bytes_stream())
+        as std::pin::Pin<Box<dyn futures_util::Stream<Item = Result<reqwest::Bytes, reqwest::Error>> + Send>>;
+    futures_util::stream::unfold(
+        (byte_stream, String::new(), String::new(), kurals, model, false),
+        |(mut stream, mut buffer, mut full, kurals, model, done)| async move {
+            if done {
+                return None;
+            }
+            loop {
+                // Extract any complete data: lines already buffered.
+                let mut found_delta: Option<String> = None;
+                while let Some(nl) = buffer.find('\n') {
+                    let line: String = buffer.drain(..=nl).collect();
+                    let line = line.trim();
+                    let Some(data) = line.strip_prefix("data:") else { continue };
+                    let data = data.trim();
+                    if data == "[DONE]" {
+                        let event = sse_json(serde_json::json!({
+                            "done": true, "reply": full.trim(), "kurals": kurals, "model": model
+                        }));
+                        return Some((event, (stream, buffer, full, kurals, model, true)));
+                    }
+                    if let Ok(chunk) = serde_json::from_str::<GroqStreamChunk>(data) {
+                        if let Some(content) = chunk
+                            .choices
+                            .into_iter()
+                            .next()
+                            .and_then(|c| c.delta)
+                            .and_then(|d| d.content)
+                            .filter(|s| !s.is_empty())
+                        {
+                            full.push_str(&content);
+                            found_delta = Some(content);
+                            break;
+                        }
+                    }
+                }
+                if let Some(delta) = found_delta {
+                    return Some((
+                        sse_json(serde_json::json!({ "delta": delta })),
+                        (stream, buffer, full, kurals, model, false),
+                    ));
+                }
+                match stream.next().await {
+                    Some(Ok(bytes)) => {
+                        buffer.push_str(&String::from_utf8_lossy(&bytes));
+                    }
+                    _ => {
+                        // EOF (or stream error): finish with the accumulated text,
+                        // or a grounded/local fallback if Groq sent nothing.
+                        let final_text = if full.trim().is_empty() {
+                            if let Some(first) = kurals.first() {
+                                format!(
+                                    "Based on Kural #{} ({}): {}",
+                                    first.id, first.chapter_name, first.english_text
+                                )
+                            } else {
+                                "Vanakkam! Ask me about any life topic or Kural number (1-1330), and I will share relevant Kurals and their meaning.".to_string()
+                            }
+                        } else {
+                            full.trim().to_string()
+                        };
+                        let event = sse_json(serde_json::json!({
+                            "done": true, "reply": final_text, "kurals": kurals, "model": model
+                        }));
+                        return Some((event, (stream, buffer, full, kurals, model, true)));
+                    }
+                }
+            }
+        },
+    )
+    .boxed()
+}
+
+/// POST /api/chat/stream — SSE streaming chat (same contract as dev_preview.py):
+/// `data: {"delta": "..."}` chunks, then `data: {"done": true, "reply": ..., "kurals": [...], "model": ...}`.
+async fn chat_stream(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<ChatRequest>,
+) -> Result<Sse<SseStream>, ApiError> {
+    use std::time::Duration;
+    let message = req.message.trim().to_string();
+    validate_chat_message(&message)?;
+    let kurals = if user_wants_kural(&message) {
+        state.select_relevant_kurals(&message, 3)
+    } else {
+        Vec::new()
+    };
+
+    // Fallback ladder: no key / Groq unreachable / Groq error -> local template stream.
+    let Some(api_key) = state.groq_api_key.clone() else {
+        let reply = local_chat_reply_text(&message, &kurals);
+        return Ok(Sse::new(local_chat_stream(reply, kurals, "local-open-corpus".to_string()))
+            .keep_alive(axum::response::sse::KeepAlive::new().interval(Duration::from_secs(15)).text("keep-alive")));
+    };
+
+    let payload = GroqChatPayload {
+        model: state.groq_chat_model.clone(),
+        messages: build_chat_messages(&kurals, &req.history, &message),
+        max_tokens: 1400,
+        temperature: 0.4,
+        stream: true,
+    };
+    let send_result = state
+        .http_client
+        .post("https://api.groq.com/openai/v1/chat/completions")
+        .bearer_auth(&api_key)
+        .json(&payload)
+        .send()
+        .await;
+
+    match send_result {
+        Ok(resp) if resp.status().is_success() => Ok(Sse::new(groq_chat_stream(
+            resp,
+            kurals,
+            state.groq_chat_model.clone(),
+        ))
+        .keep_alive(axum::response::sse::KeepAlive::new().interval(Duration::from_secs(15)).text("keep-alive"))),
+        Ok(resp) => {
+            eprintln!("Groq streaming chat returned HTTP {}; serving local reply", resp.status());
+            let reply = local_chat_reply_text(&message, &kurals);
+            Ok(Sse::new(local_chat_stream(reply, kurals, "local-open-corpus".to_string()))
+                .keep_alive(axum::response::sse::KeepAlive::new().interval(Duration::from_secs(15)).text("keep-alive")))
+        }
+        Err(err) => {
+            eprintln!("Groq streaming chat unreachable ({err}); serving local reply");
+            let reply = local_chat_reply_text(&message, &kurals);
+            Ok(Sse::new(local_chat_stream(reply, kurals, "local-open-corpus".to_string()))
+                .keep_alive(axum::response::sse::KeepAlive::new().interval(Duration::from_secs(15)).text("keep-alive")))
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -922,6 +1240,78 @@ struct VoiceAgentRequest {
 
 fn default_voice_lang() -> String {
     "ta".to_string()
+}
+
+/// Turn a chat-style reply into natural speech: no markdown, emoji, or long paragraphs.
+/// Find explicitly requested Kural numbers in Tamil or English phrasing.
+fn extract_explicit_kural_ids(lowered: &str) -> Vec<u16> {
+    let mut ids: Vec<u16> = Vec::new();
+    let markers = ["kural", "குறள்", "number", "#"];
+    let bytes: Vec<char> = lowered.chars().collect();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_digit() {
+                i += 1;
+            }
+            let digits: String = bytes[start..i].iter().collect();
+            if let Ok(kid) = digits.parse::<u16>() {
+                if (1..=1330).contains(&kid) {
+                    let before: String = bytes[..start].iter().collect();
+                    let trimmed = before.trim_end();
+                    let hinted = trimmed.ends_with('#')
+                        || markers
+                            .iter()
+                            .any(|m| trimmed.to_lowercase().ends_with(m));
+                    let bare = trimmed.is_empty();
+                    if (hinted || bare) && !ids.contains(&kid) {
+                        ids.push(kid);
+                    }
+                }
+            }
+            continue;
+        }
+        i += 1;
+    }
+    ids
+}
+
+fn clean_voice_text(text: &str, max_chars: usize) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '*' | '#' | '`' | '>' | '|' | '_' => out.push(' '),
+            '\n' | '\r' | '\t' => out.push(' '),
+            '—' | '–' => out.push_str(", "),
+            _ => out.push(ch),
+        }
+    }
+    let mut spoken = out.split_whitespace().collect::<Vec<_>>().join(" ");
+    if spoken.chars().count() > max_chars {
+        spoken = spoken.chars().take(max_chars).collect::<String>();
+        if let Some(cut) = spoken.rfind(' ') {
+            spoken.truncate(cut);
+        }
+        let trimmed = spoken
+            .trim_end_matches(|c: char| c == ',' || c == ';' || c == ':')
+            .to_string();
+        spoken = format!("{trimmed}.");
+    }
+    spoken
+}
+
+/// Strip Latin letters and digits so the Tamil-only voice never reads broken English.
+fn tamil_only_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(' ');
+        } else {
+            out.push(ch);
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 async fn voice_agent_turn(
@@ -938,52 +1328,68 @@ async fn voice_agent_turn(
         )));
     }
 
-    let lang = req.language.trim();
+    let raw_lang = req.language.trim().to_lowercase();
+    let is_bilingual = raw_lang.starts_with("bi") || raw_lang == "auto";
+    let is_en_input = !message.chars().any(|c| ('\u{0B80}'..='\u{0BFF}').contains(&c))
+        && message.chars().any(|c| c.is_ascii_alphabetic());
+    let lang = if raw_lang.starts_with("en") || (is_bilingual && is_en_input) {
+        "en"
+    } else {
+        "ta"
+    };
     let spoken_lang = if lang == "en" { "en-IN" } else { "ta-IN" };
     let is_casual = AppState::is_casual_message(&message);
-    let kurals = if is_casual {
+    // Hard gate: Kurals only on explicit request. No request -> no Kural,
+    // and never a fallback Kural 621.
+    let wants_kural = user_wants_kural(&message);
+    let kurals = if is_casual || !wants_kural {
         Vec::new()
     } else {
-        let mut found = state.select_relevant_kurals(&message, 2);
-        if found.is_empty() {
-            if let Some(&idx) = state.kurals_by_id.get(&621) {
-                found.push(state.kurals[idx].clone());
-            }
-        }
-        found
+        state.select_relevant_kurals(&message, 2)
     };
 
-    let local_spoken = if kurals.is_empty() {
-        if lang == "en" {
-            "Vanakkam! I am your Thirukkural Well-being Voice Agent. Share how you feel or ask about any Kural.".to_string()
-        } else {
-            "வணக்கம்! நான் திருக்குறள் நலவாழ்வு குரல் துணை. உங்கள் மனநிலை அல்லது வாழ்க்கை கேள்வியைச் சொல்லுங்கள்.".to_string()
-        }
-    } else if lang == "en" {
-        let k0 = &kurals[0];
-        format!("Kural {} from {} teaches: {}", k0.id, k0.chapter_name, k0.english_text)
+    let local_ta = if kurals.is_empty() {
+        "வணக்கம்! நான் கேட்கிறேன். இன்று எப்படி இருக்கிறீர்கள்? மனதில் உள்ளதை மெதுவாகச் சொல்லுங்கள்.".to_string()
     } else {
         let k0 = &kurals[0];
         format!(
-            "வணக்கம். {} அதிகாரத்தில் குறள் {}: {} {}",
-            k0.chapter_name_ta, k0.id, k0.tamil_line_1, k0.tamil_line_2
+            "நான் கேட்கிறேன். {} அதிகாரத்தில் திருவள்ளுவர் சொல்கிறார்: {} {}. இன்று ஒரு சிறு முயற்சியாக இதைச் செய்து பாருங்கள். இப்போது எப்படி உணர்கிறீர்கள்?",
+            k0.chapter_name_ta,
+            k0.tamil_line_1.trim(),
+            k0.tamil_line_2.trim_end_matches('.')
         )
     };
+    let local_en = if kurals.is_empty() {
+        "Vanakkam! I am listening. How are you feeling today? Take your time and share what is on your mind.".to_string()
+    } else {
+        let k0 = &kurals[0];
+        format!(
+            "I hear you. Kural {} in {} says: {} Take one small step with it today. What feels most alive for you right now?",
+            k0.id,
+            k0.chapter_name,
+            k0.english_text.trim_end_matches('.')
+        )
+    };
+    let local_spoken = if lang == "en" { local_en.clone() } else { local_ta.clone() };
 
     if let Some(api_key) = state.groq_api_key.as_ref() {
         let lang_hint = if lang == "en" {
-            "Respond warmly in concise spoken English (2-3 sentences), referencing the verified Kural."
+            "Speak warm, natural English. Keep any Tamil couplet in its English meaning."
         } else {
-            "Respond warmly in natural spoken Tamil (தமிழ்) in 2-3 short sentences without markdown."
+            "Speak natural, everyday spoken Tamil (தமிழ்). Avoid literary Tamil and unnecessary English words."
         };
         let context_blocks: Vec<String> = kurals
             .iter()
             .map(|k| format!("Kural #{} ({} / {}): {} {} — {}", k.id, k.chapter_name_ta, k.chapter_name, k.tamil_line_1, k.tamil_line_2, k.english_text))
             .collect();
         let system_prompt = format!(
-            "You are Thiruvalluvar Live Voice Agent, a calm well-being companion grounded strictly in the Thirukkural.\n\
+            "You are Thiruvalluvar Live Voice Agent, a warm, unhurried well-being companion grounded strictly in the Thirukkural.\n\
             - {lang_hint}\n\
-            - Never use markdown bullets, asterisks, or headings.\n\
+            - Reply in 2 to 3 short sentences (about 50 words) that sound natural when read aloud.\n\
+            - STRICT KURAL GATE: give a Kural ONLY if the user explicitly asks for one (says kural/Kural number/Tamil word for Kural). Otherwise give NO Kural at all \u{2014} no number, no couplet, no meaning.\n\
+            - End with one gentle, open question that invites the user to keep talking.\n\
+            - Write for the ear: no markdown, bullets, headings, emojis, or hash signs.\n\
+            - If the user sounds distressed, lead with empathy, encourage them to talk to someone they trust, and never present yourself as a doctor or emergency service.\n\
             - Never invent Kural numbers outside the verified context.\n\n\
             Verified Kurals:\n{}",
             if context_blocks.is_empty() { "None (greeting)".to_string() } else { context_blocks.join("\n") }
@@ -1005,8 +1411,8 @@ async fn voice_agent_turn(
         let payload = GroqChatPayload {
             model: state.groq_chat_model.clone(),
             messages,
-            max_tokens: 600,
-            temperature: 0.45,
+            max_tokens: 512,
+            temperature: 0.55,
         };
         if let Ok(resp) = state
             .http_client
@@ -1019,12 +1425,20 @@ async fn voice_agent_turn(
             if resp.status().is_success() {
                 if let Ok(body) = resp.json::<GroqChatResponse>().await {
                     if let Some(txt) = body.choices.into_iter().next().and_then(|c| c.message.content) {
-                        let clean = txt.trim().replace(['*', '#', '`'], "");
+                        let clean = clean_voice_text(txt.trim(), 700);
+                        // The pure-Tamil track strips Latin words; spoken_bilingual preserves mixed Tamil+English
+                        // so the browser's bilingual segmenter speaks each language with its native female voice.
+                        let clean_ta = if lang == "en" { clean.clone() } else { tamil_only_text(&clean) };
                         if !clean.is_empty() {
                             return Ok(Json(serde_json::json!({
-                                "reply": clean,
-                                "spoken_reply": clean,
+                                "reply": clean_voice_text(txt.trim(), 1800),
+                                "spoken_reply": if lang == "en" || is_bilingual { clean.clone() } else { clean_ta.clone() },
+                                "spoken_bilingual": clean,
                                 "spoken_lang": spoken_lang,
+                                "spoken_tracks": {
+                                    "ta": clean_ta,
+                                    "en": if lang == "en" { clean } else { String::new() }
+                                },
                                 "kurals": kurals,
                                 "theme": "voice-llm",
                                 "model": state.groq_chat_model
@@ -1039,7 +1453,12 @@ async fn voice_agent_turn(
     Ok(Json(serde_json::json!({
         "reply": local_spoken,
         "spoken_reply": local_spoken,
+        "spoken_bilingual": local_spoken,
         "spoken_lang": spoken_lang,
+        "spoken_tracks": {
+            "ta": local_ta,
+            "en": local_en
+        },
         "kurals": kurals,
         "theme": if is_casual { "greeting" } else { "wellbeing" },
         "model": "local-open-corpus"
@@ -1070,6 +1489,146 @@ async fn security_headers(req: Request, next: Next) -> Response {
     response
 }
 
+
+#[derive(Debug, Deserialize)]
+struct TtsRequest {
+    text: String,
+    #[serde(default)]
+    #[allow(dead_code)]
+    engine: Option<String>,
+}
+
+/// GET /api/voice/tts/status — report the server-side Tamil female voice readiness.
+async fn voice_tts_status(
+    State(state): State<Arc<AppState>>,
+) -> Json<serde_json::Value> {
+    Json(serde_json::json!({
+        "female_only": true,
+        "language": "ta",
+        "engine_order": ["piper"],
+        "piper": {
+            "installed": state.piper_ready(),
+            "binary": state.piper_bin.as_ref().map(|b| b.display().to_string()),
+            "voice": state.piper_voice_name,
+            "source": "Jeyaram-K/piper-tamil-voices (Apache-2.0) — HemaLatha female Tamil voice",
+            "model_downloaded": state.piper_model.is_file() && state.piper_config.is_file(),
+        },
+        "indic_parler": {
+            "installed": false,
+            "voice": "Jaya (dev-preview only, not in the Rust production server)",
+        },
+        "browser_fallback": "Female ta-IN browser voice",
+    }))
+}
+
+/// POST /api/voice/tts — server-side fallback voice.
+/// Runs the native Piper binary as a subprocess (no Python in the container):
+///   piper --model <onnx> --config <onnx.json> --output_file <tmp.wav>  (text on stdin)
+/// If the binary/voice files are absent this returns 503 and the browser uses
+/// its free built-in Tamil female voice instead.
+async fn voice_tts(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<TtsRequest>,
+) -> Result<Response, ApiError> {
+    use std::process::Stdio;
+    use std::time::Duration;
+    use tokio::io::AsyncWriteExt;
+
+    let cleaned = clean_voice_text(req.text.trim(), 1200);
+    let spoken = if cleaned.chars().any(|c| ('\u{0B80}'..='\u{0BFF}').contains(&c)) {
+        tamil_only_text(&cleaned)
+    } else {
+        cleaned
+    };
+    if spoken.trim().is_empty() {
+        return Err(ApiError::bad_request("Provide text to speak."));
+    }
+    if req.text.trim().chars().count() > 1200 {
+        return Err(ApiError::bad_request("Text exceeds 1200 characters."));
+    }
+    let Some(piper_bin) = state.piper_bin.clone() else {
+        return Err(ApiError::service_unavailable(
+            "Server Tamil female voice is not installed on this server (PIPER_BIN unset). Use the browser voice.",
+        ));
+    };
+    if !state.piper_ready() {
+        return Err(ApiError::service_unavailable(
+            "Server Tamil female voice files are not installed (Piper binary or ta_IN-HemaLatha-medium voice missing). Use the browser voice.",
+        ));
+    }
+
+    static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let out_path = std::env::temp_dir().join(format!(
+        "thirukkural-tts-{}-{stamp}-{n}.wav",
+        std::process::id()
+    ));
+
+    let mut child = tokio::process::Command::new(&piper_bin)
+        .arg("--model")
+        .arg(&state.piper_model)
+        .arg("--config")
+        .arg(&state.piper_config)
+        .arg("--output_file")
+        .arg(&out_path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|_| ApiError::service_unavailable("Could not start the Piper TTS binary."))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(spoken.as_bytes()).await;
+        let _ = stdin.write_all(b"\n").await;
+        let _ = stdin.flush().await;
+    }
+
+    let status = tokio::time::timeout(Duration::from_secs(60), child.wait()).await;
+    let ok = matches!(status, Ok(Ok(st)) if st.success());
+    if !ok {
+        let _ = tokio::fs::remove_file(&out_path).await;
+        return Err(ApiError::service_unavailable(
+            "Tamil female TTS synthesis failed.",
+        ));
+    }
+
+    let bytes = tokio::fs::read(&out_path).await.map_err(|_| {
+        ApiError::service_unavailable("Tamil female TTS produced no audio.")
+    })?;
+    let _ = tokio::fs::remove_file(&out_path).await;
+    if bytes.is_empty() {
+        return Err(ApiError::service_unavailable(
+            "Tamil female TTS produced empty audio.",
+        ));
+    }
+
+    let engine = format!("piper:{}", state.piper_voice_name);
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "audio/wav")
+        .header("X-TTS-Engine", engine)
+        .header("X-TTS-Voice", "female")
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(Body::from(bytes))
+        .map_err(|_| ApiError::service_unavailable("Could not build TTS audio response."))
+}
+
+/// POST /api/voice/transcribe — WAV transcription (IndicConformer).
+/// This is a LOCAL dev-preview feature only. The Rust production server has no
+/// torch/IndicConformer model, so it answers an honest 503; the browser
+/// capability check hides the WAV record/upload buttons when "voice_transcribe"
+/// is absent from /api/health features, and the live browser voice (Web Speech
+/// API) remains the primary ASR path.
+async fn voice_transcribe_unavailable() -> Result<Json<serde_json::Value>, ApiError> {
+    Err(ApiError::service_unavailable(
+        "Server WAV transcription is not available on the production server. Use 'Start Live Voice Conversation' (browser voice) instead.",
+    ))
+}
+
 pub fn build_router(state: Arc<AppState>, static_dir: PathBuf) -> Router {
     let api = Router::new()
         .route("/health", get(health))
@@ -1082,7 +1641,11 @@ pub fn build_router(state: Arc<AppState>, static_dir: PathBuf) -> Router {
         .route("/facts", get(get_facts))
         .route("/wellbeing", post(wellbeing_guide))
         .route("/voice/agent", post(voice_agent_turn))
+        .route("/voice/tts", post(voice_tts))
+        .route("/voice/tts/status", get(voice_tts_status))
+        .route("/voice/transcribe", post(voice_transcribe_unavailable))
         .route("/chat", post(chat_with_kural))
+        .route("/chat/stream", post(chat_stream))
         .fallback(api_not_found)
         .with_state(state);
 

@@ -6,8 +6,9 @@ description = "Thirukkural REST API, grounded Groq chatbot, and static frontend 
 
 [dependencies]
 axum = "0.7"
+futures-util = "0.3"
 rand = "0.8"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tokio = { version = "1.0", features = ["full"] }

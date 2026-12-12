@@ -66,6 +66,81 @@ python crewai_app/main.py --mic --seconds 6
 python crewai_app/main.py --audio-in question.wav --audio-out reply.wav
 ```
 
+### Free Tamil Female Voice (Piper / Indic Parler-TTS)
+
+The live voice agent answers with a Tamil **female** voice only. No API key and no cost.
+
+- **Piper TTS (default, fast on CPU):** voice `ta_IN-HemaLatha-medium` by Jeyaram-K (Apache-2.0), a female Tamil voice (replaces the older Rasa voice).
+- **AI4Bharat Indic Parler-TTS (optional, expressive):** model `ai4bharat/indic-parler-tts`
+  (Apache-2.0), Tamil female speaker **Jaya**, controlled by a text caption. No reference
+  audio is needed. It is trained on 20 Indian languages plus English, so the *same* female
+  voice can read a Tamil sentence that contains an English word. The server picks a
+  bilingual caption automatically when the text mixes both scripts.
+
+```bash
+pip install piper-tts          # Piper engine; the Tamil female voice downloads on first use
+
+# Optional expressive engine (heavy: PyTorch + 0.9B model)
+pip install torch transformers
+pip install git+https://github.com/huggingface/parler-tts.git
+```
+
+Start the preview server and open **Live Voice Agent**, then tap the orb to talk.
+
+How the live conversation behaves:
+
+- **One tap, then hands-free.** Tap the orb once; it listens, submits your question after a
+  natural pause, answers, and starts listening again. Tap the orb while it is speaking to
+  interrupt (barge-in), or while it is idle to resume.
+- **Tamil female voice only.** Tamil replies always use the free Piper `ta_IN-HemaLatha-medium`
+  voice from the server; the browser's own Tamil voice is only a fallback if the server
+  voice is unavailable. English replies use a female browser voice. Set `TTS_ENGINE=parler`
+  to prefer Parler-TTS for the server voice.
+- **Tamil audio is pure Tamil.** The Tamil voice never receives English words or bare digits,
+  because it has Tamil phonemes only and would garble them. Numbers are spelled in Tamil
+  (for example `4` → `நான்கு`), and the English meaning is kept in a separate English track.
+- **Hear any reply in English.** Each answer that has both languages shows a small
+  **English / தமிழ்** pill next to the play button. Tap it to hear the same answer in the
+  other language; it restarts in that language and the pill flips back.
+- **Kural cards play and pause properly.** The play button on every Kural card uses the same
+  good server voice and the same pause/resume behaviour as a reply. The small
+  **English / தமிழ்** pill beside it reads the couplet in the other language instead.
+- **Long replies are spoken in full.** Replies are split into sentence-sized chunks and
+  queued, so nothing gets cut off; markdown and emoji are stripped before speaking.
+- **Play or pause any reply.** Each answer carries a round play/pause button. The answer
+  that is reading aloud shows a pause icon; tap it to pause where it is, tap again to
+  resume, and tap after it has finished to hear it once more from the start. The button
+  shows a small spinner while the Tamil voice is being generated.
+- **Speech starts quickly.** The Tamil voice is synthesised sentence-group by sentence-group
+  and the next group is prepared while the current one plays, so the first words arrive in
+  about 3 seconds instead of waiting ~6 seconds for the whole answer.
+- **Use the preview server for the Tamil voice.** The Rust API (`cargo run`) serves the
+  same page but has no `/api/voice/tts`, so Tamil falls back to the browser voice there.
+  Run `python -m scripts.dev_preview` to hear the female Tamil voice.
+- **Short, spoken-style answers.** Greetings, thanks, goodbyes and "how are you" get a
+  conversational answer instead of a couplet. A wellbeing question gets one leading Kural,
+  one short practice and one open question. Naming a Kural ("kural 621", "குறள் 1330")
+  answers with that specific verse.
+- **Zero-key mode still works.** Without `GROQ_API_KEY` the grounded local reply builder
+  answers, so the agent never goes silent.
+
+Environment variables:
+- `TTS_ENGINE` — `auto` (default), `piper`, or `parler`
+- `PIPER_VOICE_DIR` — folder for the downloaded Piper voice files
+- `PIPER_TAMIL_VOICE` / `PIPER_VOICE_REPO` — override the default female voice
+- `PIPER_LENGTH_SCALE` — speaking pace, default `1.05` (higher is slower)
+- `PIPER_SENTENCE_SILENCE` — pause between sentences in seconds, default `0.25`
+- `INDIC_PARLER_TTS_MODEL` — override the Parler-TTS model id
+
+Voice endpoints (Python preview server, used by the web UI):
+
+- `GET /api/voice/tts/status` — which free Tamil female voices are ready
+- `POST /api/voice/tts` with `{"text": "..."}` — returns 22.05 kHz WAV audio
+
+```bash
+python -m scripts.dev_preview
+```
+
 Run grounded local lookup or inspect values without calling an LLM:
 
 ```bash

@@ -25,3 +25,6 @@ crewai_app/*.wav
 Thumbs.db
 .vscode/
 .idea/
+
+# Downloaded free TTS voice models (large binaries)
+crewai_app/models/
