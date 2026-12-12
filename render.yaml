@@ -11,3 +11,5 @@ services:
         value: /app/data/kurals.json
       - key: STATIC_DIR
         value: /app/static
+      - key: GROQ_CHAT_MODEL
+        value: openai/gpt-oss-120b

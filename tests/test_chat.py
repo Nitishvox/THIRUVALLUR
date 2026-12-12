@@ -16,7 +16,7 @@ from scripts.dev_preview import (
 
 class _FakeCompletions:
     def create(self, model, messages, max_tokens, temperature):
-        assert model == "openai/gpt-oss-20b"
+        assert model == "openai/gpt-oss-120b"
         assert max_tokens >= 512
         return SimpleNamespace(
             choices=[
@@ -70,13 +70,13 @@ class TestChatEndpointLogic(unittest.TestCase):
             self.assertGreaterEqual(len(voice_want["kurals"]), 1)
 
     def test_generate_chat_reply_for_greeting_and_question(self):
-        with patch.dict(os.environ, {"GROQ_API_KEY": "test-key", "GROQ_CHAT_MODEL": "openai/gpt-oss-20b"}):
+        with patch.dict(os.environ, {"GROQ_API_KEY": "test-key"}, clear=True):
             with patch("scripts.dev_preview.Groq", _FakeGroq):
                 greeting_res = generate_chat_reply("hi", [])
                 self.assertEqual(greeting_res["kurals"], [])
 
                 question_res = generate_chat_reply("Give me a Kural: how should a leader handle anger?", [])
-                self.assertEqual(question_res["model"], "openai/gpt-oss-20b")
+                self.assertEqual(question_res["model"], "openai/gpt-oss-120b")
                 self.assertEqual(len(question_res["kurals"]), 3)
 
     def test_local_free_chat_fallback_and_facts_cache(self):
@@ -101,15 +101,15 @@ class TestChatEndpointLogic(unittest.TestCase):
             local_en = generate_voice_agent_reply("I feel stressed", [], language="en")
             self.assertEqual(local_en["spoken_lang"], "en-IN")
 
-        with patch.dict(os.environ, {"GROQ_API_KEY": "test-key", "GROQ_CHAT_MODEL": "openai/gpt-oss-20b"}):
+        with patch.dict(os.environ, {"GROQ_API_KEY": "test-key", "GROQ_CHAT_MODEL": "openai/gpt-oss-120b"}):
             with patch("scripts.dev_preview.Groq", _FakeGroq):
                 llm_res = generate_voice_agent_reply("Give me a Kural: how should I handle anger?", [], language="en")
-                self.assertEqual(llm_res["model"], "openai/gpt-oss-20b")
+                self.assertEqual(llm_res["model"], "openai/gpt-oss-120b")
                 self.assertIn("Kural 305", llm_res["spoken_reply"])
 
                 # Conversational voice turn (no Kural asked) must also invoke the configured LLM.
                 conv_res = generate_voice_agent_reply("I feel stressed about work today.", [], language="en")
-                self.assertEqual(conv_res["model"], "openai/gpt-oss-20b")
+                self.assertEqual(conv_res["model"], "openai/gpt-oss-120b")
                 self.assertEqual(conv_res["kurals"], [])
 
                 # Bilingual auto-mode detects English input cleanly.
@@ -155,7 +155,7 @@ class TestChatEndpointLogic(unittest.TestCase):
             def __init__(self, api_key: str) -> None:
                 self.chat = SimpleNamespace(completions=_ToolGroqCompletions())
 
-        with patch.dict(os.environ, {"GROQ_API_KEY": "test-key", "GROQ_CHAT_MODEL": "openai/gpt-oss-20b"}):
+        with patch.dict(os.environ, {"GROQ_API_KEY": "test-key", "GROQ_CHAT_MODEL": "openai/gpt-oss-120b"}):
             with patch("scripts.dev_preview.Groq", _ToolGroq):
                 res = generate_chat_reply("Give me a Kural about smiling in hardship", [])
                 self.assertTrue(any(k["id"] == 621 for k in res["kurals"]))

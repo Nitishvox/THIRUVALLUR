@@ -26,7 +26,7 @@ const MAX_SEARCH_QUERY_CHARS: usize = 200;
 const DEFAULT_SEARCH_LIMIT: usize = 25;
 const MAX_SEARCH_LIMIT: usize = 100;
 const MAX_CHAT_MESSAGE_CHARS: usize = 500;
-const DEFAULT_CHAT_MODEL: &str = "openai/gpt-oss-20b";
+const DEFAULT_CHAT_MODEL: &str = "openai/gpt-oss-120b";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DatasetMetadata {

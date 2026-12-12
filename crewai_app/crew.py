@@ -31,7 +31,7 @@ def build_thirukkural_crew(user_query: str, data_path: str | Path | None = None)
         )
 
     kb = ThirukkuralKnowledgeBase(data_path)
-    model_name = os.environ.get("MODEL", "groq/openai/gpt-oss-20b")
+    model_name = os.environ.get("MODEL", "groq/openai/gpt-oss-120b")
     if not model_name.startswith("groq/"):
         model_name = f"groq/{model_name}"
     llm_model = LLM(model=model_name, api_key=groq_api_key)

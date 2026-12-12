@@ -60,7 +60,7 @@ MAX_SEARCH_QUERY_CHARS = 200
 DEFAULT_SEARCH_LIMIT = 25
 MAX_SEARCH_LIMIT = 100
 MAX_CHAT_MESSAGE_CHARS = 500
-DEFAULT_CHAT_MODEL = "openai/gpt-oss-20b"
+DEFAULT_CHAT_MODEL = "openai/gpt-oss-120b"
 
 STOPWORDS = {
     "a", "an", "the", "is", "are", "was", "were", "be", "been", "to", "of",
@@ -799,7 +799,7 @@ def generate_voice_agent_reply(
     language: str = "ta",
     mode: str = "wellbeing",
 ) -> dict[str, Any]:
-    """Live conversational Voice Agent using Agentic Groq (`openai/gpt-oss-20b`), Ollama, or free local corpus."""
+    """Live conversational Voice Agent using Agentic Groq (`openai/gpt-oss-120b`), Ollama, or free local corpus."""
     cleaned = message.strip()
     intent = detect_voice_intent(cleaned)
     api_key = os.environ.get("GROQ_API_KEY")

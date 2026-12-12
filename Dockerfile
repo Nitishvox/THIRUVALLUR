@@ -4,7 +4,7 @@ FROM rust:1-slim-bookworm AS builder
 WORKDIR /app
 
 COPY Cargo.toml Cargo.lock ./
-RUN mkdir -p src && printf 'fn main() {}\n' > src/main.rs && cargo build --release --locked && rm -rf src
+RUN mkdir -p src && printf 'fn main() { let _ = axum::Router::new(); let _ = rand::thread_rng(); }\n' > src/main.rs && cargo build --release --locked && rm -rf src
 
 COPY src ./src
 RUN touch src/main.rs && cargo build --release --locked
