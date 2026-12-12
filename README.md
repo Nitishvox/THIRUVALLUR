@@ -1,212 +1,342 @@
-# Thirukkural Data Pipeline, CrewAI Agentic AI & Web App
+<p align="center">
+  <img src="assets/banner.png" alt="Thirukkural Explorer banner" width="100%">
+</p>
 
-A bilingual (Tamil + English) Thirukkural platform built from the `Devashan/thirukkural` dataset (`datasets/development/ai-reviewed-*-20261028`), providing:
+<h1 align="center">Thirukkural Explorer</h1>
 
-1. **Offline Python Data Pipeline** (`scripts/build_data.py`) — validates all 1,330 kurals and exports clean `data/kurals.csv`, `data/kurals.json`, and `data/values_summary.json`.
-2. **CrewAI Agentic AI** (`crewai_app/`) — two-agent CrewAI workflow (`Thirukkural Text & Value Scholar` + `Thirukkural Ethics & Wisdom Guide`) grounded in `data/kurals.json`.
-3. **Rust + Axum Web Server** (`src/main.rs`) — loads `data/kurals.json` into memory at startup, serves `/api/*` endpoints and the static frontend under `static/`.
-4. **Vanilla HTML/CSS/JS Frontend** (`static/`) — responsive mobile-first Tamil (`lang="ta"`, Noto Sans Tamil) and English reader with debounced search, chapter browser, and random kural view.
-5. **Docker, Render & Vercel Deployment** (`Dockerfile`, `render.yaml`, `vercel.json`) — single-container deployment without Python in the runtime image.
+<p align="center">
+  A bilingual (Tamil and English) platform for the <em>Thirukkural</em>, combining a validated data pipeline, a CrewAI agentic assistant, a Rust web API, and a responsive reader with voice support.
+</p>
 
----
-
-## Dataset Values & Structure
-
-- **Total Kurals:** 1,330 (IDs `1..1330`)
-- **Total Chapters:** 133 (`1..133`, 10 kurals per chapter)
-- **Books (`paal`):**
-  1. **Virtue (`அறத்துப்பால்`)**: Chapters 1–38 (38 chapters, 380 kurals)
-  2. **Wealth (`பொருட்பால்`)**: Chapters 39–108 (70 chapters, 700 kurals)
-  3. **Love (`காமத்துப்பால்`)**: Chapters 109–133 (25 chapters, 250 kurals)
-- **Divisions (`iyal`):** 10 divisions (`Preface`, `Domestic Virtue`, `Renunciation`, `Fate`, `The State`, `Ministers of State`, `Limbs of the State`, `The Residue`, `The Secret Union`, `Wedded Love`) — see `data/values_summary.json`.
-
-See [SOURCE.md](SOURCE.md) for full provenance and attribution.
+<p align="center">
+  <img alt="Rust" src="https://img.shields.io/badge/Rust-Axum-orange">
+  <img alt="Python" src="https://img.shields.io/badge/Python-3.11%2B-blue">
+  <img alt="CrewAI" src="https://img.shields.io/badge/Agents-CrewAI-purple">
+  <img alt="Groq" src="https://img.shields.io/badge/LLM-Groq-f55036">
+  <img alt="Docker" src="https://img.shields.io/badge/Deploy-Docker-2496ED">
+</p>
 
 ---
 
-## 1. Regenerate & Validate the Clean Data
+## Table of Contents
 
-Requires Python 3.11+:
+- [Overview](#overview)
+- [Key Features](#key-features)
+- [System Architecture](#system-architecture)
+- [Project Structure](#project-structure)
+- [Dataset](#dataset)
+- [Agentic AI with CrewAI](#agentic-ai-with-crewai)
+- [Getting Started](#getting-started)
+- [Configuration](#configuration)
+- [Voice Capabilities](#voice-capabilities)
+- [API Reference](#api-reference)
+- [Deployment](#deployment)
+- [Known Limitations](#known-limitations)
+- [Attribution](#attribution)
+- [License](#license)
+
+---
+
+## Overview
+
+The *Thirukkural* is a classical Tamil text of 1,330 couplets (*kurals*) arranged in three books: **Virtue**, **Wealth**, and **Love**. This project makes the text accessible through:
+
+- a reproducible, validated data pipeline;
+- a CrewAI-based assistant whose answers are grounded in the verified corpus;
+- a Rust and Axum API that loads the corpus into memory at startup;
+- a mobile-first bilingual reader with search, chapter browsing, and voice playback.
+
+Responses from the AI components are grounded in the validated corpus, so answers reference specific kurals rather than relying on unconstrained generation.
+
+## Key Features
+
+| Area | Capability |
+|---|---|
+| **Data** | All 1,330 kurals validated and exported to CSV and JSON |
+| **Agentic AI** | Two-agent CrewAI workflow with a text-and-value scholar and an ethics guide |
+| **Voice** | Speech input and spoken replies, with a Tamil female voice (Piper) and an optional expressive engine (Indic Parler-TTS) |
+| **Reader** | Bilingual Tamil and English interface with debounced search, chapter browser, and random kural view |
+| **API** | Low-latency Rust service with grounded chat and voice endpoints |
+| **Deployment** | Single Docker image without a Python runtime, ready for Render or Vercel |
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart LR
+    subgraph Data
+        D1[Devashan/thirukkural dataset] --> P[scripts/build_data.py]
+        P --> K[(data/kurals.json)]
+    end
+
+    subgraph Agents[CrewAI - crewai_app/]
+        A1[Text & Value Scholar]
+        A2[Ethics & Wisdom Guide]
+    end
+
+    subgraph Server[Rust + Axum - src/main.rs]
+        API[/api/* endpoints/]
+        TTS[Piper TTS]
+    end
+
+    UI[Web reader - static/] --> API
+    API --> K
+    API --> TTS
+    K --> A1
+    K --> A2
+    A1 --> A2
+    Mic[Voice input] --> STT[Speech-to-text]
+    STT --> A1
+    A2 --> Out[Answer]
+    Out --> TTS
+```
+
+| Component | Location | Responsibility |
+|---|---|---|
+| Data pipeline | `scripts/build_data.py` | Validates kurals and produces the CSV, JSON, and summary outputs |
+| Agentic AI | `crewai_app/` | Two-agent CrewAI workflow grounded in `data/kurals.json` |
+| Web server | `src/main.rs` | Rust and Axum server exposing `/api/*` and serving the frontend |
+| Frontend | `static/` | Vanilla HTML, CSS, and JavaScript reader with voice controls |
+| Deployment | `Dockerfile`, `render.yaml`, `vercel.json` | Container build and platform configuration |
+
+## Project Structure
+
+```text
+.
+├── data/
+│   ├── kurals.csv              # Validated corpus (tabular)
+│   ├── kurals.json             # Validated corpus (used by API and agents)
+│   └── values_summary.json     # Books, divisions, and review summary
+├── scripts/
+│   ├── build_data.py           # Data validation and export
+│   └── dev_preview.py          # Local preview server (Python)
+├── crewai_app/                 # CrewAI agents and CLI
+├── src/main.rs                 # Rust and Axum web server
+├── static/                     # Frontend assets
+├── tests/                      # Unit tests
+├── Dockerfile
+├── render.yaml
+├── vercel.json
+└── SOURCE.md                   # Provenance and attribution
+```
+
+---
+
+## Dataset
+
+| Property | Value |
+|---|---|
+| Kurals | 1,330 (IDs `1`–`1330`) |
+| Chapters | 133 (10 kurals each) |
+| Virtue (அறத்துப்பால்) | Chapters 1–38 · 380 kurals |
+| Wealth (பொருட்பால்) | Chapters 39–108 · 700 kurals |
+| Love (காமத்துப்பால்) | Chapters 109–133 · 250 kurals |
+| Divisions (*iyal*) | 10, listed in `data/values_summary.json` |
+
+The corpus is derived from the `Devashan/thirukkural` dataset. See [SOURCE.md](SOURCE.md) for full provenance.
+
+---
+
+## Agentic AI with CrewAI
+
+The assistant in `crewai_app/` is a two-agent CrewAI workflow. Both agents draw only on the validated corpus in `data/kurals.json`, which keeps responses anchored to specific verses.
+
+| Agent | Role | Purpose |
+|---|---|---|
+| **Thirukkural Text & Value Scholar** | Retrieval and interpretation | Identifies the kurals relevant to a question and explains the values they express |
+| **Thirukkural Ethics & Wisdom Guide** | Application | Turns the retrieved verses into practical, ethical guidance for the user's situation |
+
+### Execution flow
+
+1. The user's question arrives as text, microphone audio, or a WAV file.
+2. Audio is transcribed with Groq Whisper speech-to-text.
+3. The Text & Value Scholar retrieves relevant kurals from the corpus.
+4. The Ethics & Wisdom Guide produces grounded guidance from those verses.
+5. The answer is returned as text, or synthesised to speech with Groq Orpheus TTS.
+
+### Command-line modes
+
+| Mode | Command | Input | Output |
+|---|---|---|---|
+| Text | `python crewai_app/main.py "<question>"` | Text | Text |
+| Spoken reply | `python crewai_app/main.py --voice "<question>"` | Text | WAV audio |
+| Live microphone | `python crewai_app/main.py --mic --seconds 6` | Microphone | WAV audio |
+| Audio file | `python crewai_app/main.py --audio-in question.wav --audio-out reply.wav` | WAV | WAV |
+| Corpus overview | `python crewai_app/main.py --values` | None | Summary (no LLM call) |
+| Grounded lookup | `python crewai_app/main.py --lookup "anger" --book "Virtue"` | Search term | Matching kurals (no LLM call) |
+
+### Setup and configuration
+
+```bash
+pip install -r crewai_app/requirements.txt
+cp crewai_app/.env.example crewai_app/.env
+```
+
+Edit `crewai_app/.env` and set the following:
+
+| Variable | Default | Description |
+|---|---|---|
+| `GROQ_API_KEY` | — | Groq API key for language model, speech-to-text, and TTS calls |
+| `MODEL` | `groq/openai/gpt-oss-20b` | Language model used by the agents |
+
+### Zero-key mode
+
+Without `GROQ_API_KEY`, the grounded local reply builder responds using the corpus alone. The agent remains available for development and offline demonstration, though responses are template-based rather than generated.
+
+---
+
+## Getting Started
+
+### Prerequisites
+
+| Requirement | Version | Notes |
+|---|---|---|
+| Python | 3.11+ | Data pipeline, CrewAI agents, and preview server |
+| Rust toolchain | Stable | `rustup` and `cargo` |
+| Docker | Recent | Optional, for containerised runs |
+| Groq API key | — | Optional; zero-key mode works without it |
+
+### 1. Build and validate the data
 
 ```bash
 python scripts/build_data.py
 python -m unittest discover -s tests -v
 ```
 
-Outputs:
-- `data/kurals.csv` (`id,book,chapter_number,chapter_name,tamil_text,english_text`)
-- `data/kurals.json` (complete structured corpus used by Rust API and CrewAI)
-- `data/values_summary.json` (books, iyals, counts, review summary)
+This regenerates `data/kurals.csv`, `data/kurals.json`, and `data/values_summary.json`, and runs the test suite.
 
----
+### 2. Run the agentic assistant
 
-## 2. Run the CrewAI Thirukkural Agentic AI (Groq)
-
-Install CrewAI dependencies and configure your Groq API key:
+Follow the [setup steps](#setup-and-configuration) above, then:
 
 ```bash
-pip install -r crewai_app/requirements.txt
-cp crewai_app/.env.example crewai_app/.env
-# Edit crewai_app/.env and set GROQ_API_KEY (default MODEL=groq/openai/gpt-oss-20b)
-```
-
-Run the CrewAI agents (text or voice, all using `GROQ_API_KEY`):
-
-```bash
-# Text mode
 python crewai_app/main.py "How should a leader speak kindly and handle anger?"
-
-# Text input -> spoken WAV response (Groq Orpheus TTS)
-python crewai_app/main.py --voice "How should a leader handle anger?"
-
-# Live microphone -> Groq Whisper STT -> CrewAI -> Groq Orpheus TTS
-python crewai_app/main.py --mic --seconds 6
-
-# Audio file -> Groq Whisper STT -> CrewAI -> Groq Orpheus TTS
-python crewai_app/main.py --audio-in question.wav --audio-out reply.wav
 ```
 
-### Free Tamil Female Voice (Piper / Indic Parler-TTS)
-
-The live voice agent answers with a Tamil **female** voice only. No API key and no cost.
-
-- **Piper TTS (default, fast on CPU):** voice `ta_IN-HemaLatha-medium` by Jeyaram-K (Apache-2.0), a female Tamil voice (replaces the older Rasa voice).
-- **AI4Bharat Indic Parler-TTS (optional, expressive):** model `ai4bharat/indic-parler-tts`
-  (Apache-2.0), Tamil female speaker **Jaya**, controlled by a text caption. No reference
-  audio is needed. It is trained on 20 Indian languages plus English, so the *same* female
-  voice can read a Tamil sentence that contains an English word. The server picks a
-  bilingual caption automatically when the text mixes both scripts.
+### 3. Run the preview server (with Live Voice Agent)
 
 ```bash
-pip install piper-tts          # Piper engine; the Tamil female voice downloads on first use
-
-# Optional expressive engine (heavy: PyTorch + 0.9B model)
-pip install torch transformers
-pip install git+https://github.com/huggingface/parler-tts.git
-```
-
-Start the preview server and open **Live Voice Agent**, then tap the orb to talk.
-
-How the live conversation behaves:
-
-- **One tap, then hands-free.** Tap the orb once; it listens, submits your question after a
-  natural pause, answers, and starts listening again. Tap the orb while it is speaking to
-  interrupt (barge-in), or while it is idle to resume.
-- **Tamil female voice only.** Tamil replies always use the free Piper `ta_IN-HemaLatha-medium`
-  voice from the server; the browser's own Tamil voice is only a fallback if the server
-  voice is unavailable. English replies use a female browser voice. Set `TTS_ENGINE=parler`
-  to prefer Parler-TTS for the server voice.
-- **Tamil audio is pure Tamil.** The Tamil voice never receives English words or bare digits,
-  because it has Tamil phonemes only and would garble them. Numbers are spelled in Tamil
-  (for example `4` → `நான்கு`), and the English meaning is kept in a separate English track.
-- **Hear any reply in English.** Each answer that has both languages shows a small
-  **English / தமிழ்** pill next to the play button. Tap it to hear the same answer in the
-  other language; it restarts in that language and the pill flips back.
-- **Kural cards play and pause properly.** The play button on every Kural card uses the same
-  good server voice and the same pause/resume behaviour as a reply. The small
-  **English / தமிழ்** pill beside it reads the couplet in the other language instead.
-- **Long replies are spoken in full.** Replies are split into sentence-sized chunks and
-  queued, so nothing gets cut off; markdown and emoji are stripped before speaking.
-- **Play or pause any reply.** Each answer carries a round play/pause button. The answer
-  that is reading aloud shows a pause icon; tap it to pause where it is, tap again to
-  resume, and tap after it has finished to hear it once more from the start. The button
-  shows a small spinner while the Tamil voice is being generated.
-- **Speech starts quickly.** The Tamil voice is synthesised sentence-group by sentence-group
-  and the next group is prepared while the current one plays, so the first words arrive in
-  about 3 seconds instead of waiting ~6 seconds for the whole answer.
-- **Tamil voice in production and Docker.** The Rust server uses Piper when
-  `PIPER_BIN`, `PIPER_MODEL`, and `PIPER_CONFIG` point to an installed Piper binary
-  and Tamil voice. The Docker image bundles the Piper Linux binary and the
-  `ta_IN-HemaLatha-medium` voice, so the Kural player and Tamil replies use server audio.
-  Without those files, playback falls back to the browser voice. The Python preview
-  server also supports Piper and optional Indic Parler-TTS.
-- **Speech recognition in production.** The Rust server does not bundle IndicConformer;
-  live microphone input uses the browser speech-recognition API. WAV transcription
-  through the server is available only in the Python preview server.
-- **Short, spoken-style answers.** Greetings, thanks, goodbyes and "how are you" get a
-  conversational answer instead of a couplet. A wellbeing question gets one leading Kural,
-  one short practice and one open question. Naming a Kural ("kural 621", "குறள் 1330")
-  answers with that specific verse.
-- **Zero-key mode still works.** Without `GROQ_API_KEY` the grounded local reply builder
-  answers, so the agent never goes silent.
-
-Environment variables:
-- `TTS_ENGINE` — `auto` (default), `piper`, or `parler`
-- `PIPER_VOICE_DIR` — folder for the downloaded Piper voice files
-- `PIPER_TAMIL_VOICE` / `PIPER_VOICE_REPO` — override the default female voice
-- `PIPER_LENGTH_SCALE` — speaking pace, default `1.05` (higher is slower)
-- `PIPER_SENTENCE_SILENCE` — pause between sentences in seconds, default `0.25`
-- `INDIC_PARLER_TTS_MODEL` — override the Parler-TTS model id
-
-Voice endpoints:
-
-- `GET /api/voice/tts/status` — Piper voice readiness
-- `POST /api/voice/tts` with `{"text": "..."}` — returns WAV audio when Piper is installed
-- `POST /api/voice/transcribe` — Python preview only; the Rust server returns `503`
-
-```bash
+pip install piper-tts
 python -m scripts.dev_preview
 ```
 
-Run grounded local lookup or inspect values without calling an LLM:
+Open the **Live Voice Agent** in the browser and tap the orb to begin speaking.
 
-```bash
-python crewai_app/main.py --values
-python crewai_app/main.py --lookup "anger" --book "Virtue"
-```
-
----
-
-## 3. Run the Rust API & Web Frontend Locally
-
-Requires Rust (`rustup`, `cargo`):
+### 4. Run the Rust server and web frontend
 
 ```bash
 cargo test
 cargo run
 ```
 
-By default the server listens on `http://0.0.0.0:3000` (configurable via `PORT`, `DATA_PATH`, `STATIC_DIR`).
+The server listens on `http://0.0.0.0:3000` by default.
 
-### API Endpoints
-
-- `GET /api/health` — server health and corpus counts
-- `GET /api/kurals` — all 1,330 kurals, or `?chapter=1..133`
-- `GET /api/kurals/:id` — single kural by ID (`1..1330`)
-- `GET /api/kurals/random` — random kural
-- `GET /api/search?q=<term>&limit=25` — Tamil or case-insensitive English search (`limit` capped at `100`, query capped at `200` chars)
-- `GET /api/chapters` — all 133 chapters and 3 books
-- `GET /api/values` — structural books, iyals, and dataset metadata
-- `POST /api/chat` — ChatGPT-style Thirukkural AI endpoint grounded in verified Kurals using Groq (`openai/gpt-oss-20b`)
-
----
-
-## 4. Containerize & Deploy on Render or Vercel
-
-Build and run locally with Docker (the image downloads the Piper runtime and Tamil
-voice model during the build):
+### 5. Run with Docker
 
 ```bash
 docker build -t thirukkural-explorer .
 docker run -p 3000:80 thirukkural-explorer
 ```
 
-Verify the container and server-side voice:
+Verify the container:
 
 ```bash
 curl http://localhost:3000/api/health
 curl http://localhost:3000/api/voice/tts/status
 ```
 
-Deploy on Render:
-1. Push this repository (including `data/kurals.json`, `static/`, `src/`, `Cargo.toml`, `Dockerfile`, and `render.yaml`) to GitHub.
-2. Create a new **Web Service** on Render connected to the repo with runtime **Docker** (or use `render.yaml` Blueprint).
-3. Set Health Check Path to `/api/health` and choose a nearby region (e.g., **Singapore**).
+---
+
+## Configuration
+
+### Voice engine
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `TTS_ENGINE` | `auto` | Server voice engine: `auto`, `piper`, or `parler` |
+| `PIPER_VOICE_DIR` | — | Folder for downloaded Piper voice files |
+| `PIPER_TAMIL_VOICE` / `PIPER_VOICE_REPO` | `ta_IN-HemaLatha-medium` | Override the default Tamil voice |
+| `PIPER_LENGTH_SCALE` | `1.05` | Speaking pace (higher is slower) |
+| `PIPER_SENTENCE_SILENCE` | `0.25` | Pause between sentences, in seconds |
+| `INDIC_PARLER_TTS_MODEL` | — | Override the Parler-TTS model identifier |
+
+### Server
+
+| Variable | Purpose |
+|---|---|
+| `PORT` | Listening port (default `3000` locally, `80` in the container) |
+| `DATA_PATH` | Path to `kurals.json` |
+| `STATIC_DIR` | Path to the frontend assets |
+| `GROQ_API_KEY` | Enables Groq-backed chat and voice replies |
+
+---
+
+## Voice Capabilities
+
+- **Hands-free conversation.** Tap once to start. The assistant listens, submits the question after a natural pause, responds, and resumes listening. Tap during playback to interrupt.
+- **Bilingual replies.** Each answer offers an **English / தமிழ்** toggle. Tamil audio contains only Tamil; numbers are spelled out in Tamil, and the English meaning is kept on a separate track.
+- **Responsive playback.** Replies are synthesised in sentence groups, with the next group prepared during playback. The first words typically arrive within about three seconds.
+- **Playback control.** Each reply has a play and pause control. Playback can be resumed or restarted.
+- **Kural playback.** Every kural card offers the same voice and bilingual controls as a reply.
+- **Spoken-style answers.** Greetings and thanks receive conversational responses. A wellbeing question receives one leading kural, one short practice, and one open question. Naming a kural (for example, "kural 621" or "குறள் 1330") returns that specific verse.
+
+---
+
+## API Reference
+
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/api/health` | Server status and corpus counts |
+| `GET` | `/api/kurals` | All kurals, or filter with `?chapter=1..133` |
+| `GET` | `/api/kurals/:id` | A single kural by ID (`1`–`1330`) |
+| `GET` | `/api/kurals/random` | A random kural |
+| `GET` | `/api/search?q=<term>&limit=25` | Tamil or case-insensitive English search (`limit` ≤ 100; query ≤ 200 characters) |
+| `GET` | `/api/chapters` | All 133 chapters and the three books |
+| `GET` | `/api/values` | Books, divisions, and dataset metadata |
+| `POST` | `/api/chat` | Grounded assistant (Groq, `openai/gpt-oss-20b`) |
+| `GET` | `/api/voice/tts/status` | Piper voice readiness |
+| `POST` | `/api/voice/tts` | Synthesises speech from `{"text": "..."}`; returns WAV when Piper is installed |
+| `POST` | `/api/voice/transcribe` | WAV transcription (Python preview server only; returns `503` on the Rust server) |
+
+---
+
+## Deployment
+
+### Render
+
+1. Push the repository to GitHub, including `data/kurals.json`, `static/`, `src/`, `Cargo.toml`, `Dockerfile`, and `render.yaml`.
+2. Create a **Web Service** connected to the repository, with runtime set to **Docker**, or deploy via the `render.yaml` Blueprint.
+3. Set the health check path to `/api/health` and choose a nearby region, such as Singapore.
 4. Enable auto-deploy from `main`.
 
-Deploy on Vercel:
-1. Import this repository into Vercel. The root `vercel.json` routes all paths to the Docker container service.
-2. Set `GROQ_API_KEY` in the Vercel project environment variables to enable Groq-backed chat and voice-agent replies.
-3. Deploy with the **Container Runtime**. The image listens on port `80` by default; Render can still override `PORT` for its own service.
+### Vercel
 
-Vercel's Container Runtime and Services are currently in beta. On the Hobby plan, containers scale down after 5 minutes without traffic and function usage limits apply, so expect a cold start after idle periods.
+1. Import the repository into Vercel. The root `vercel.json` routes all paths to the container service.
+2. Add `GROQ_API_KEY` to the project environment variables to enable chat and voice replies.
+3. Deploy using the **Container Runtime**. The image listens on port `80` by default.
+
+> **Note:** Vercel's Container Runtime and Services are in beta. On the Hobby plan, containers scale down after five minutes without traffic, so expect a cold start after idle periods.
+
+---
+
+## Known Limitations
+
+- **Speech recognition in production.** The Rust server does not bundle IndicConformer. Live microphone input uses the browser's speech-recognition API.
+- **WAV transcription.** Server-side transcription (`/api/voice/transcribe`) is available only in the Python preview server.
+- **Voice fallback.** If the server voice is unavailable, playback falls back to the browser voice.
+- **Cold starts.** Vercel Hobby deployments scale down when idle, which adds latency on the first request.
+
+---
+
+## Attribution
+
+- **Corpus:** derived from the `Devashan/thirukkural` dataset. See [SOURCE.md](SOURCE.md).
+- **Tamil voice:** `ta_IN-HemaLatha-medium` by Jeyaram-K, distributed through the Piper project (Apache-2.0).
+- **Expressive voice (optional):** [AI4Bharat Indic Parler-TTS](https://huggingface.co/ai4bharat/indic-parler-tts) (Apache-2.0).
+
+---
+
+## License
+
+> *Add the project licence here.*
